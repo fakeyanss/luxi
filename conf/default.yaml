@@ -1,0 +1,39 @@
+server:
+  addr: ":9000"
+  read_timeout: "30s"
+  write_timeout: "30s"
+  max_body_size: 5368709120
+  skip_auth: true
+
+log:
+  level: "info"
+  format: "console"
+  file: ""
+
+identities:
+  - access_key: "luxi"
+    secret_key: "luxi-secret-change-me"
+    allowed_buckets:
+      - "*"
+
+dynamic:
+  enabled: true
+  backend: "local"
+  root: "./data/luxi-buckets"
+  allow_delete_bucket: false
+
+mounts: []
+
+backends:
+  local:
+    root: "./data/luxi-buckets"
+  s3:
+    endpoint: ""
+    region: "us-east-1"
+    access_key: ""
+    secret_key: ""
+    force_path_style: true
+  webdav:
+    endpoint: ""
+    username: ""
+    password: ""
