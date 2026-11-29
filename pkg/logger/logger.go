@@ -1,11 +1,11 @@
+// Package logger configures the process-wide zerolog logger.
 package logger
 
 import (
 	"fmt"
 	"io"
 	"os"
-	"path"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,132 +15,87 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// 全局变量，避免gc
-var stdErrFileHandler *os.File
-
-// Configuration for logging
+// Config controls logger construction.
 type Config struct {
-	// Enable console logging
 	ConsoleLoggingEnabled bool
-
-	// EncodeLogsAsJSON makes the framework log JSON
-	EncodeLogsAsJSON bool
-
-	// FileLoggingEnabled makes the framework log to a file
-	// the fields below can be skipped if this value is false!
-	FileLoggingEnabled bool
-
-	// LogLevel uses the zerolog.Level definition
-	LogLevel int8
-
-	// Directory to log to to when filelogging is enabled
-	Directory string
-
-	// Filename is the name of the logfile which will be placed inside the directory
-	Filename string
-
-	// MaxSize the max size in MB of the logfile before it's rolled
-	MaxSize int
-
-	// MaxBackups the max number of rolled files to keep
-	MaxBackups int
-
-	// MaxAge the max age in days to keep a logfile
-	MaxAge int
+	EncodeLogsAsJSON      bool
+	FileLoggingEnabled    bool
+	LogLevel              zerolog.Level
+	Directory             string
+	Filename              string
+	MaxSize               int
+	MaxBackups            int
+	MaxAge                int
 }
 
+// Logger is a thin wrapper around zerolog.Logger.
 type Logger struct {
 	*zerolog.Logger
 }
 
-// Configure sets up the logging framework
-//
-// In production, the container logs will be collected and file logging should be disabled. However,
-// during development it's nicer to see logs as text and optionally write to a file when debugging
-// problems in the containerized pipeline
-//
-// The output log file will be located at /var/log/service-xyz/service-xyz.log and
-// will be rolled according to configuration set.
-func Configure(config *Config) *Logger {
+// Configure builds the global logger and returns a handle for callers that
+// need an explicit logger instance.
+func Configure(cfg Config) (*Logger, error) {
 	var writers []io.Writer
-
-	if config.ConsoleLoggingEnabled {
+	if cfg.ConsoleLoggingEnabled {
 		writers = append(writers, newConsoleWriter(os.Stderr))
 	}
-	if config.FileLoggingEnabled {
-		fw := newRollingFile(config)
-		if config.EncodeLogsAsJSON {
+	if cfg.FileLoggingEnabled {
+		fw, err := newRollingFile(cfg)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.EncodeLogsAsJSON {
 			writers = append(writers, fw)
 		} else {
 			writers = append(writers, newConsoleWriter(fw))
 		}
 	}
-	mw := io.MultiWriter(writers...)
-
-	logger := zerolog.New(mw).Level(zerolog.Level(config.LogLevel)).With().Caller().Timestamp().Logger()
+	if len(writers) == 0 {
+		writers = append(writers, io.Discard)
+	}
 
 	zerologGlobalConfiguration()
+	l := zerolog.New(io.MultiWriter(writers...)).
+		Level(cfg.LogLevel).
+		With().
+		Caller().
+		Timestamp().
+		Logger()
+	log.Logger = l
 
-	// err := rewriteStderrFile(path.Join(config.Directory, config.Filename))
-	// if err != nil {
-	// 	log.Error().Err(err).Msg("Fail to rewite stderr.")
-	// }
-
-	logger.Info().
-		Bool("fileLogging", config.FileLoggingEnabled).
-		Bool("jsonLogOutput", config.EncodeLogsAsJSON).
-		Str("logDirectory", config.Directory).
-		Str("fileName", config.Filename).
-		Int("maxSizeMB", config.MaxSize).
-		Int("maxBackups", config.MaxBackups).
-		Int("maxAgeInDays", config.MaxAge).
-		Msg("logging configured")
-
-	return &Logger{
-		Logger: &logger,
-	}
+	return &Logger{Logger: &l}, nil
 }
 
-func newConsoleWriter(writer io.Writer) *zerolog.ConsoleWriter {
-	// log output should be stderr, and stdout should be program output
-	consoleWriter := zerolog.ConsoleWriter{
-		Out:        writer,
+func newConsoleWriter(w io.Writer) zerolog.ConsoleWriter {
+	return zerolog.ConsoleWriter{
+		Out:        w,
 		NoColor:    true,
 		TimeFormat: time.RFC3339Nano,
+		FormatLevel: func(i any) string {
+			return strings.ToUpper(fmt.Sprintf("| %-6s|", i))
+		},
+		FormatMessage:    func(i any) string { return fmt.Sprintf("%s |", i) },
+		FormatFieldName:  func(i any) string { return fmt.Sprintf("%s=", i) },
+		FormatFieldValue: func(i any) string { return fmt.Sprintf("%s", i) },
 	}
-	consoleWriter.FormatLevel = func(i any) string {
-		return strings.ToUpper(fmt.Sprintf("| %-6s|", i))
-	}
-	consoleWriter.FormatMessage = func(i any) string {
-		return fmt.Sprintf("%s |", i)
-	}
-	consoleWriter.FormatFieldName = func(i any) string {
-		return fmt.Sprintf("%s=", i)
-	}
-	consoleWriter.FormatFieldValue = func(i any) string {
-		return fmt.Sprintf("%s", i)
-	}
-	return &consoleWriter
 }
 
-func newRollingFile(config *Config) io.Writer {
-	if err := os.MkdirAll(config.Directory, 0744); err != nil {
-		log.Error().Err(err).Str("path", config.Directory).Msg("can't create log directory")
-		return nil
+func newRollingFile(cfg Config) (io.Writer, error) {
+	if err := os.MkdirAll(cfg.Directory, 0o755); err != nil {
+		return nil, fmt.Errorf("create log directory %q: %w", cfg.Directory, err)
 	}
-
 	return &lumberjack.Logger{
-		Filename:   path.Join(config.Directory, config.Filename),
-		MaxBackups: config.MaxBackups, // files
-		MaxSize:    config.MaxSize,    // megabytes
-		MaxAge:     config.MaxAge,     // days
+		Filename:   filepath.Join(cfg.Directory, cfg.Filename),
+		MaxBackups: cfg.MaxBackups,
+		MaxSize:    cfg.MaxSize,
+		MaxAge:     cfg.MaxAge,
 		LocalTime:  true,
-	}
+	}, nil
 }
 
 func zerologGlobalConfiguration() {
-	// 定义日志打印调用行
-	zerolog.CallerMarshalFunc = func(pc uintptr, file string, line int) string {
+	zerolog.CallerMarshalFunc = func(_ uintptr, file string, line int) string {
 		short := file
 		for i := len(file) - 1; i > 0; i-- {
 			if file[i] == '/' {
@@ -148,10 +103,8 @@ func zerologGlobalConfiguration() {
 				break
 			}
 		}
-		file = short
-		return file + ":" + strconv.Itoa(line)
+		return short + ":" + fmt.Sprint(line)
 	}
-
 	zerolog.TimeFieldFormat = time.RFC3339Nano
 	zerolog.MessageFieldName = "m"
 	zerolog.CallerFieldName = "c"

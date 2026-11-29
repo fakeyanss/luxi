@@ -1,0 +1,30 @@
+CURDIR := $(shell pwd)
+BUILD_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo dev)
+LDFLAGS := -X github.com/fakeyanss/luxi/internal/app.Version=$(VERSION)
+
+all: test vet build
+
+set-env:
+	go mod download
+
+test: set-env
+	go test ./...
+
+vet: set-env
+	go vet ./...
+
+build: set-env
+	mkdir -p $(CURDIR)/target
+	go build -ldflags "$(LDFLAGS)" -o $(CURDIR)/target/luxi ./cmd/luxi
+
+run: set-env
+	go run ./cmd/luxi -c $(CURDIR)/conf/default.yaml
+
+e2e: build
+	bash $(CURDIR)/scripts/e2e.sh
+
+clean:
+	rm -rf $(CURDIR)/target
+
+.PHONY: all set-env test vet build run e2e clean
