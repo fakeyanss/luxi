@@ -253,33 +253,55 @@ func (c *Config) Validate() error {
 		if mount.Target == "" {
 			return fmt.Errorf("mount %q has no target", mount.Name)
 		}
-		base := filepath.Base(filepath.Clean(mount.Target))
-		if err := domain.ValidateBucketName(base); err != nil {
-			return fmt.Errorf("mount %q target directory name is not a valid bucket: %w", mount.Name, err)
-		}
 		switch mount.Mode {
 		case "ro", "rw":
 		default:
 			return fmt.Errorf("mount %q has invalid mode %q (want ro or rw)", mount.Name, mount.Mode)
 		}
-		if !isLocalBackend(mount.Backend) {
-			return fmt.Errorf("mount %q references unsupported backend %q in M1", mount.Name, mount.Backend)
+		switch mount.Backend {
+		case "local", "nfs":
+			base := filepath.Base(filepath.Clean(mount.Target))
+			if err := domain.ValidateBucketName(base); err != nil {
+				return fmt.Errorf("mount %q target directory name is not a valid bucket: %w", mount.Name, err)
+			}
+		case "s3":
+			if c.Backends.S3 == nil {
+				return fmt.Errorf("mount %q references s3 backend but backends.s3 is not configured", mount.Name)
+			}
+			if err := domain.ValidateBucketName(strings.TrimPrefix(mount.Target, "/")); err != nil {
+				return fmt.Errorf("mount %q s3 target must be an upstream bucket name: %w", mount.Name, err)
+			}
+		case "webdav":
+			if c.Backends.WebDAV == nil {
+				return fmt.Errorf("mount %q references webdav backend but backends.webdav is not configured", mount.Name)
+			}
+		default:
+			return fmt.Errorf("mount %q references unknown backend %q", mount.Name, mount.Backend)
 		}
 	}
 
 	if c.Dynamic.Enabled {
-		if !isLocalBackend(c.Dynamic.Backend) {
-			return fmt.Errorf("dynamic backend %q is not supported in M1", c.Dynamic.Backend)
-		}
-		if c.Dynamic.Root == "" {
-			return errors.New("dynamic.root is required when dynamic is enabled")
+		switch c.Dynamic.Backend {
+		case "local", "nfs":
+			if c.Dynamic.Root == "" {
+				return errors.New("dynamic.root is required when dynamic is enabled")
+			}
+		case "s3":
+			if c.Backends.S3 == nil {
+				return errors.New("dynamic backend s3 requires backends.s3 configuration")
+			}
+		case "webdav":
+			if c.Backends.WebDAV == nil {
+				return errors.New("dynamic backend webdav requires backends.webdav configuration")
+			}
+			if c.Dynamic.Root == "" {
+				return errors.New("dynamic.root is required for the webdav backend")
+			}
+		default:
+			return fmt.Errorf("dynamic backend %q is not supported", c.Dynamic.Backend)
 		}
 	}
 	return nil
-}
-
-func isLocalBackend(name string) bool {
-	return name == "local" || name == "nfs"
 }
 
 func parseDuration(value string, fallback time.Duration) (time.Duration, error) {

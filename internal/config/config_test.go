@@ -21,6 +21,53 @@ func TestValidateRejectsInvalidMount(t *testing.T) {
 	}
 }
 
+func TestValidateBackendReferences(t *testing.T) {
+	t.Run("s3 mount", func(t *testing.T) {
+		cfg := Default()
+		cfg.Backends.S3 = &S3Backend{Endpoint: "http://127.0.0.1:9000", Region: "us-east-1", AccessKey: "ak", SecretKey: "sk"}
+		cfg.Mounts = []MountConfig{{Name: "upstream", Backend: "s3", Target: "upstream-bucket", Mode: "ro"}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("s3 mount without backend config", func(t *testing.T) {
+		cfg := Default()
+		cfg.Mounts = []MountConfig{{Name: "upstream", Backend: "s3", Target: "upstream-bucket", Mode: "ro"}}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "backends.s3") {
+			t.Fatalf("expected missing s3 config error, got %v", err)
+		}
+	})
+
+	t.Run("webdav dynamic", func(t *testing.T) {
+		cfg := Default()
+		cfg.Backends.WebDAV = &WebDAVBackend{Endpoint: "http://127.0.0.1:8080/dav"}
+		cfg.Dynamic.Backend = "webdav"
+		cfg.Dynamic.Root = "buckets"
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("webdav dynamic without root", func(t *testing.T) {
+		cfg := Default()
+		cfg.Backends.WebDAV = &WebDAVBackend{Endpoint: "http://127.0.0.1:8080/dav"}
+		cfg.Dynamic.Backend = "webdav"
+		cfg.Dynamic.Root = ""
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "dynamic.root") {
+			t.Fatalf("expected missing dynamic.root error, got %v", err)
+		}
+	})
+
+	t.Run("unknown backend", func(t *testing.T) {
+		cfg := Default()
+		cfg.Mounts = []MountConfig{{Name: "upstream", Backend: "ftp", Target: "/data", Mode: "ro"}}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "unknown backend") {
+			t.Fatalf("expected unknown backend error, got %v", err)
+		}
+	})
+}
+
 func TestLoadExpandsEnvironmentPlaceholders(t *testing.T) {
 	t.Setenv("LUXI_TEST_AK", "env-ak")
 	t.Setenv("LUXI_TEST_SK", "env-sk")
