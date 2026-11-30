@@ -61,7 +61,11 @@ func TestVerifyRejectsTamperedSignature(t *testing.T) {
 	v := NewVerifier(cfg, "us-east-1")
 	req := signedRequest(t, http.MethodGet, "http://luxi.test/my-bucket/a.txt", "")
 	auth := req.Header.Get("Authorization")
-	req.Header.Set("Authorization", auth[:len(auth)-1]+"0")
+	last := "0"
+	if strings.HasSuffix(auth, "0") {
+		last = "1"
+	}
+	req.Header.Set("Authorization", auth[:len(auth)-1]+last)
 
 	if _, serr := v.Verify(req); serr == nil || serr.Code != "SignatureDoesNotMatch" {
 		t.Fatalf("expected SignatureDoesNotMatch, got %v", serr)

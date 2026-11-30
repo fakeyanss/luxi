@@ -33,7 +33,7 @@
 - [x] ListObjects V1（M2）
 - [x] CopyObject（M2）
 - [x] Presigned URL（query SigV4，M2）
-- [ ] webdav / nfs / s3 代理后端（M3）
+- [x] webdav / nfs / s3 代理后端（M3）
 - [ ] metrics / pprof / reload（M4）
 
 ## 目录结构
@@ -45,7 +45,9 @@ internal/
   api/                  S3 协议层：路由、XML、错误码、响应头
   app/                  装配与生命周期
   auth/                 SigV4 校验、身份、流式 chunk 验签
-  backend/local/        本地文件系统后端
+  backend/local/        本地文件系统后端（NFS 复用此实现）
+  backend/s3proxy/      S3 兼容后端代理（上游重签）
+  backend/webdav/       WebDAV 后端
   config/               配置解析与校验
   contracts/            后端接口与 DTO
   domain/               与协议/后端无关的值对象和错误
@@ -90,3 +92,6 @@ make e2e
 - 本地后端禁止跟随指向 bucket root 之外的符号链接；列举时跳过所有符号链接。
 - 动态区只归属一个 backend；静态 mount 优先，创建同名 bucket 返回 `BucketAlreadyExists`。
 - `.luxi_meta` 是可整体删除的元数据镜像；删掉后数据仍可读，ETag 会按 size 变化按需重算。
+- NFS 复用 local 后端；一致性、`rename` 原子性和锁语义取决于服务端。
+- S3 代理后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。
+- WebDAV 后端不支持 Range、conditional、CopyObject、multipart 与 delimiter 列举，能力位会如实返回 `501`。
