@@ -55,7 +55,7 @@ func New(root string) (*Backend, error) {
 			DeleteBucket:  true,
 			Range:         true,
 			Conditional:   true,
-			Copy:          false,
+			Copy:          true,
 			DeleteMulti:   true,
 			Multipart:     true,
 			ListDelimiter: true,
@@ -409,6 +409,69 @@ func (b *Backend) DeleteObject(_ context.Context, bucket, key string) error {
 	}
 	if err := deleteMeta(metaRoot, rel); err != nil {
 		return domain.MapError(err)
+	}
+	return nil
+}
+
+// CopyObject streams the source object into the destination through PutObject.
+// Keeping the copy in the backend avoids adding a metadata-only copy path that
+// could diverge from the native filesystem state.
+func (b *Backend) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string, opts contracts.CopyObjectOptions) (contracts.ObjectInfo, error) {
+	if srcBucket == dstBucket && srcKey == dstKey {
+		return contracts.ObjectInfo{}, domain.NewS3Error("InvalidRequest", "copy source and destination must differ", http.StatusBadRequest)
+	}
+	srcInfo, err := b.objectInfo(srcBucket, srcKey)
+	if err != nil {
+		return contracts.ObjectInfo{}, err
+	}
+	if serr := checkCopyConditions(srcInfo, opts); serr != nil {
+		return contracts.ObjectInfo{}, serr
+	}
+
+	putOpts := opts.PutObjectOptions
+	if !opts.ReplaceMetadata {
+		putOpts = contracts.PutObjectOptions{
+			ContentType:  srcInfo.ContentType,
+			ContentMD5:   srcInfo.ContentMD5,
+			UserMeta:     cloneMeta(srcInfo.UserMeta),
+			StorageClass: srcInfo.StorageClass,
+		}
+	}
+	if srcInfo.Dir {
+		return b.PutObject(ctx, dstBucket, dstKey, strings.NewReader(""), putOpts)
+	}
+
+	rel, _, err := b.mapKey(srcBucket, srcKey)
+	if err != nil {
+		return contracts.ObjectInfo{}, err
+	}
+	full, _, serr := b.safePath(srcBucket, rel, false)
+	if serr != nil {
+		return contracts.ObjectInfo{}, serr
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return contracts.ObjectInfo{}, domain.MapError(err)
+	}
+	defer f.Close()
+	return b.PutObject(ctx, dstBucket, dstKey, f, putOpts)
+}
+
+func checkCopyConditions(info contracts.ObjectInfo, opts contracts.CopyObjectOptions) *domain.S3Error {
+	matches := func(value string) bool {
+		return value == "*" || strings.Trim(value, `"`) == strings.Trim(info.ETag, `"`)
+	}
+	if opts.IfMatch != "" && !matches(opts.IfMatch) {
+		return domain.PreconditionFailed("x-amz-copy-source-if-match condition failed")
+	}
+	if opts.IfNoneMatch != "" && matches(opts.IfNoneMatch) {
+		return domain.PreconditionFailed("x-amz-copy-source-if-none-match condition failed")
+	}
+	if opts.IfModifiedSince != nil && !info.ModTime.Truncate(time.Second).After(opts.IfModifiedSince.Truncate(time.Second)) {
+		return domain.PreconditionFailed("x-amz-copy-source-if-modified-since condition failed")
+	}
+	if opts.IfUnmodifiedSince != nil && info.ModTime.Truncate(time.Second).After(opts.IfUnmodifiedSince.Truncate(time.Second)) {
+		return domain.PreconditionFailed("x-amz-copy-source-if-unmodified-since condition failed")
 	}
 	return nil
 }

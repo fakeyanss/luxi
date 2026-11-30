@@ -41,6 +41,27 @@ type listObjectsXML struct {
 	CommonPrefixes        []prefixXML `xml:"CommonPrefixes"`
 }
 
+type listObjectsV1XML struct {
+	XMLName        xml.Name    `xml:"ListBucketResult"`
+	Xmlns          string      `xml:"xmlns,attr"`
+	Name           string      `xml:"Name"`
+	Prefix         string      `xml:"Prefix,omitempty"`
+	Marker         string      `xml:"Marker,omitempty"`
+	NextMarker     string      `xml:"NextMarker,omitempty"`
+	Delimiter      string      `xml:"Delimiter,omitempty"`
+	MaxKeys        int         `xml:"MaxKeys"`
+	IsTruncated    bool        `xml:"IsTruncated"`
+	EncodingType   string      `xml:"EncodingType,omitempty"`
+	Contents       []objectXML `xml:"Contents"`
+	CommonPrefixes []prefixXML `xml:"CommonPrefixes"`
+}
+
+type copyObjectResultXML struct {
+	XMLName      xml.Name `xml:"CopyObjectResult"`
+	ETag         string   `xml:"ETag"`
+	LastModified string   `xml:"LastModified"`
+}
+
 type objectXML struct {
 	Key          string   `xml:"Key"`
 	LastModified string   `xml:"LastModified"`

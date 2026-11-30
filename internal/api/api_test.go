@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -87,6 +88,76 @@ func TestBucketAndObjectLifecycle(t *testing.T) {
 	}
 	if status, _, _ := request(t, client, http.MethodDelete, srv.URL+"/test-bucket/hello.txt", "", nil); status != http.StatusNoContent {
 		t.Fatalf("DeleteObject status = %d", status)
+	}
+}
+
+func TestListObjectsV1Pagination(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/test-bucket", "", nil); status != http.StatusOK {
+		t.Fatalf("CreateBucket status = %d", status)
+	}
+	for _, key := range []string{"a.txt", "b.txt", "c.txt"} {
+		if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/test-bucket/"+key, key, nil); status != http.StatusOK {
+			t.Fatalf("PutObject %s status = %d", key, status)
+		}
+	}
+	status, body, _ := request(t, client, http.MethodGet, srv.URL+"/test-bucket?max-keys=2", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, "<IsTruncated>true</IsTruncated>") || !strings.Contains(body, "<NextMarker>") {
+		t.Fatalf("ListObjectsV1 first page = %d %s", status, body)
+	}
+	idx := strings.Index(body, "<NextMarker>")
+	rest := body[idx+len("<NextMarker>"):]
+	marker := rest[:strings.Index(rest, "</NextMarker>")]
+	status, body, _ = request(t, client, http.MethodGet, srv.URL+"/test-bucket?marker="+url.QueryEscape(marker), "", nil)
+	if status != http.StatusOK || !strings.Contains(body, "<Key>c.txt</Key>") || strings.Contains(body, "<IsTruncated>true</IsTruncated>") {
+		t.Fatalf("ListObjectsV1 second page = %d %s", status, body)
+	}
+	status, body, _ = request(t, client, http.MethodGet, srv.URL+"/test-bucket?list-type=2&max-keys=1", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, "<NextContinuationToken>") {
+		t.Fatalf("ListObjectsV2 = %d %s", status, body)
+	}
+}
+
+func TestCopyObject(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	for _, bucket := range []string{"src-bucket", "dst-bucket"} {
+		if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/"+bucket, "", nil); status != http.StatusOK {
+			t.Fatalf("CreateBucket %s status = %d", bucket, status)
+		}
+	}
+	status, _, _ := request(t, client, http.MethodPut, srv.URL+"/src-bucket/source.txt", "copied body", map[string]string{
+		"Content-Type":   "text/plain",
+		"x-amz-meta-who": "yanss",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("PutObject source status = %d", status)
+	}
+	status, body, _ := request(t, client, http.MethodPut, srv.URL+"/dst-bucket/copy.txt", "", map[string]string{
+		"x-amz-copy-source": "/src-bucket/source.txt",
+	})
+	if status != http.StatusOK || !strings.Contains(body, "<CopyObjectResult>") {
+		t.Fatalf("CopyObject = %d %s", status, body)
+	}
+	status, body, headers := request(t, client, http.MethodGet, srv.URL+"/dst-bucket/copy.txt", "", nil)
+	if status != http.StatusOK || body != "copied body" || headers.Get("Content-Type") != "text/plain" || headers.Get("X-Amz-Meta-Who") != "yanss" {
+		t.Fatalf("copied object = %d %q %v", status, body, headers)
+	}
+	status, _, _ = request(t, client, http.MethodPut, srv.URL+"/dst-bucket/replaced.txt", "", map[string]string{
+		"x-amz-copy-source":        "/src-bucket/source.txt",
+		"x-amz-metadata-directive": "REPLACE",
+		"Content-Type":             "application/octet-stream",
+		"x-amz-meta-who":           "new",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("CopyObject with REPLACE status = %d", status)
+	}
+	status, body, headers = request(t, client, http.MethodGet, srv.URL+"/dst-bucket/replaced.txt", "", nil)
+	if status != http.StatusOK || headers.Get("Content-Type") != "application/octet-stream" || headers.Get("X-Amz-Meta-Who") != "new" {
+		t.Fatalf("replaced copy = %d %q %v", status, body, headers)
 	}
 }
 

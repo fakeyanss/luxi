@@ -95,52 +95,19 @@ func (h *handler) handleBucket(w http.ResponseWriter, r *http.Request, state *re
 	}
 }
 
+func usesListObjectsV2(q url.Values) bool {
+	return q.Get("list-type") == "2" || q.Has("continuation-token") || q.Has("start-after")
+}
+
 func (h *handler) listObjects(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
-	target, serr := h.resolve(bucket, state, false)
+	if !usesListObjectsV2(r.URL.Query()) {
+		return h.listObjectsV1(w, r, state, bucket)
+	}
+	req, result, maxKeys, serr := h.collectListObjects(r, state, bucket, r.URL.Query())
 	if serr != nil {
 		return serr
 	}
-	q := r.URL.Query()
-	delimiter := q.Get("delimiter")
-	if delimiter != "" && !target.Backend.Capability().ListDelimiter {
-		return domain.NotImplemented("delimiter listing is not supported by this backend")
-	}
-	maxKeys := 1000
-	if raw := q.Get("max-keys"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 {
-			return domain.InvalidArgument("max-keys must be a non-negative integer")
-		}
-		maxKeys = n
-	}
-	req := contracts.ListObjectsRequest{
-		Bucket:            bucket,
-		Prefix:            q.Get("prefix"),
-		Delimiter:         delimiter,
-		ContinuationToken: q.Get("continuation-token"),
-		StartAfter:        q.Get("start-after"),
-		MaxKeys:           maxKeys,
-		EncodingType:      q.Get("encoding-type"),
-	}
-	result, err := target.Backend.ListObjects(r.Context(), req)
-	if err != nil {
-		return domain.MapError(err)
-	}
-	contents := make([]objectXML, 0, len(result.Objects))
-	for _, obj := range result.Objects {
-		contents = append(contents, objectXML{
-			Key:          obj.Key,
-			LastModified: s3Time(obj.LastModified),
-			ETag:         obj.ETag,
-			Size:         obj.Size,
-			StorageClass: obj.StorageClass,
-			Owner:        ownerXML{ID: "luxi", DisplayName: "luxi"},
-		})
-	}
-	prefixes := make([]prefixXML, 0, len(result.CommonPrefixes))
-	for _, p := range result.CommonPrefixes {
-		prefixes = append(prefixes, prefixXML{Prefix: p})
-	}
+	contents, prefixes := listXMLEntries(result)
 	writeXML(w, http.StatusOK, listObjectsXML{
 		Xmlns:                 s3Namespace,
 		Name:                  bucket,
@@ -157,6 +124,99 @@ func (h *handler) listObjects(w http.ResponseWriter, r *http.Request, state *req
 		CommonPrefixes:        prefixes,
 	})
 	return nil
+}
+
+func (h *handler) listObjectsV1(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
+	q := r.URL.Query()
+	req, result, maxKeys, serr := h.collectListObjects(r, state, bucket, q)
+	if serr != nil {
+		return serr
+	}
+	contents, prefixes := listXMLEntries(result)
+	nextMarker := ""
+	if result.IsTruncated {
+		nextMarker = lastListEntry(result)
+	}
+	writeXML(w, http.StatusOK, listObjectsV1XML{
+		Xmlns:          s3Namespace,
+		Name:           bucket,
+		Prefix:         req.Prefix,
+		Marker:         q.Get("marker"),
+		NextMarker:     nextMarker,
+		Delimiter:      req.Delimiter,
+		MaxKeys:        maxKeys,
+		IsTruncated:    result.IsTruncated,
+		EncodingType:   req.EncodingType,
+		Contents:       contents,
+		CommonPrefixes: prefixes,
+	})
+	return nil
+}
+
+func (h *handler) collectListObjects(r *http.Request, state *requestState, bucket string, q url.Values) (contracts.ListObjectsRequest, contracts.ListObjectsResult, int, *domain.S3Error) {
+	target, serr := h.resolve(bucket, state, false)
+	if serr != nil {
+		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, serr
+	}
+	delimiter := q.Get("delimiter")
+	if delimiter != "" && !target.Backend.Capability().ListDelimiter {
+		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, domain.NotImplemented("delimiter listing is not supported by this backend")
+	}
+	maxKeys := 1000
+	if raw := q.Get("max-keys"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, domain.InvalidArgument("max-keys must be a non-negative integer")
+		}
+		maxKeys = n
+	}
+	req := contracts.ListObjectsRequest{
+		Bucket:            bucket,
+		Prefix:            q.Get("prefix"),
+		Delimiter:         delimiter,
+		ContinuationToken: q.Get("continuation-token"),
+		StartAfter:        q.Get("start-after"),
+		MaxKeys:           maxKeys,
+		EncodingType:      q.Get("encoding-type"),
+	}
+	if !usesListObjectsV2(q) {
+		req.ContinuationToken = ""
+		req.StartAfter = q.Get("marker")
+	}
+	result, err := target.Backend.ListObjects(r.Context(), req)
+	if err != nil {
+		return req, contracts.ListObjectsResult{}, maxKeys, domain.MapError(err)
+	}
+	return req, result, maxKeys, nil
+}
+
+func listXMLEntries(result contracts.ListObjectsResult) ([]objectXML, []prefixXML) {
+	contents := make([]objectXML, 0, len(result.Objects))
+	for _, obj := range result.Objects {
+		contents = append(contents, objectXML{
+			Key:          obj.Key,
+			LastModified: s3Time(obj.LastModified),
+			ETag:         obj.ETag,
+			Size:         obj.Size,
+			StorageClass: obj.StorageClass,
+			Owner:        ownerXML{ID: "luxi", DisplayName: "luxi"},
+		})
+	}
+	prefixes := make([]prefixXML, 0, len(result.CommonPrefixes))
+	for _, p := range result.CommonPrefixes {
+		prefixes = append(prefixes, prefixXML{Prefix: p})
+	}
+	return contents, prefixes
+}
+
+func lastListEntry(result contracts.ListObjectsResult) string {
+	if len(result.Objects) > 0 {
+		return result.Objects[len(result.Objects)-1].Key
+	}
+	if len(result.CommonPrefixes) > 0 {
+		return result.CommonPrefixes[len(result.CommonPrefixes)-1]
+	}
+	return ""
 }
 
 func (h *handler) handleObject(w http.ResponseWriter, r *http.Request, state *requestState, escapedBucket, escapedKey string) *domain.S3Error {
@@ -190,6 +250,9 @@ func (h *handler) handleObject(w http.ResponseWriter, r *http.Request, state *re
 	case http.MethodPut:
 		if uploadID != "" {
 			return h.uploadPart(w, r, state, target, bucket, key, uploadID, q)
+		}
+		if r.Header.Get("x-amz-copy-source") != "" {
+			return h.copyObject(w, r, state, target, bucket, key)
 		}
 		return h.putObject(w, r, state, target, bucket, key)
 	case http.MethodPost:
@@ -285,6 +348,73 @@ func (h *handler) putObject(w http.ResponseWriter, r *http.Request, state *reque
 	state.key = key
 	w.WriteHeader(http.StatusOK)
 	return nil
+}
+
+func (h *handler) copyObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
+	if !target.Backend.Capability().Copy {
+		return domain.NotImplemented("CopyObject is not supported by this backend")
+	}
+	srcBucket, srcKey, serr := parseCopySource(r.Header.Get("x-amz-copy-source"))
+	if serr != nil {
+		return serr
+	}
+	if serr := checkBucketAccess(srcBucket, state); serr != nil {
+		return serr
+	}
+	opts := contracts.CopyObjectOptions{PutObjectOptions: putOptionsFromHeaders(r.Header)}
+	switch directive := r.Header.Get("x-amz-metadata-directive"); {
+	case directive == "", strings.EqualFold(directive, "COPY"):
+	case strings.EqualFold(directive, "REPLACE"):
+		opts.ReplaceMetadata = true
+	default:
+		return domain.InvalidArgument("x-amz-metadata-directive must be COPY or REPLACE")
+	}
+	opts.IfMatch = r.Header.Get("x-amz-copy-source-if-match")
+	opts.IfNoneMatch = r.Header.Get("x-amz-copy-source-if-none-match")
+	for _, item := range []struct {
+		name string
+		dst  **time.Time
+	}{
+		{"x-amz-copy-source-if-modified-since", &opts.IfModifiedSince},
+		{"x-amz-copy-source-if-unmodified-since", &opts.IfUnmodifiedSince},
+	} {
+		raw := r.Header.Get(item.name)
+		if raw == "" {
+			continue
+		}
+		t, err := http.ParseTime(raw)
+		if err != nil {
+			return domain.InvalidArgument(item.name + " is not a valid HTTP date")
+		}
+		*item.dst = &t
+	}
+	info, err := target.Backend.CopyObject(r.Context(), srcBucket, srcKey, bucket, key, opts)
+	if err != nil {
+		return domain.MapError(err)
+	}
+	state.key = key
+	w.Header().Set("ETag", info.ETag)
+	writeXML(w, http.StatusOK, copyObjectResultXML{ETag: info.ETag, LastModified: s3Time(info.ModTime)})
+	return nil
+}
+
+func parseCopySource(raw string) (string, string, *domain.S3Error) {
+	decoded, err := url.PathUnescape(raw)
+	if err != nil || !strings.HasPrefix(decoded, "/") {
+		return "", "", domain.InvalidArgument("x-amz-copy-source must be an absolute path")
+	}
+	parts := strings.SplitN(strings.TrimPrefix(decoded, "/"), "/", 2)
+	if len(parts) != 2 || parts[1] == "" {
+		return "", "", domain.InvalidArgument("x-amz-copy-source must include a bucket and key")
+	}
+	if err := domain.ValidateBucketName(parts[0]); err != nil {
+		return "", "", domain.InvalidBucketName(parts[0])
+	}
+	key, err := domain.ParseKey(parts[1])
+	if err != nil {
+		return "", "", domain.MapError(err)
+	}
+	return parts[0], key, nil
 }
 
 func (h *handler) deleteObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
