@@ -95,7 +95,7 @@ check "GetObject" "${body}" "hello world"
 range="$(curl -fsS -H 'Range: bytes=0-4' "${BASE}/e2e-bucket/hello.txt")"
 check "GetObject range" "${range}" "hello"
 
-listing="$(curl -fsS "${BASE}/e2e-bucket")"
+listing="$(curl -fsS "${BASE}/e2e-bucket?list-type=2")"
 if [[ "${listing}" != *"<Key>hello.txt</Key>"* ]]; then
   echo "FAIL ListObjectsV2" >&2
   exit 1
@@ -119,6 +119,21 @@ check "CompleteMultipartUpload" "${status}" "200"
 
 body="$(curl -fsS "${BASE}/e2e-bucket/big.bin")"
 check "GetObject after multipart" "${body}" "multipart-body"
+
+listing="$(curl -fsS "${BASE}/e2e-bucket?max-keys=1")"
+if [[ "${listing}" != *"<ListBucketResult"* || "${listing}" != *"<IsTruncated>true</IsTruncated>"* ]]; then
+  echo "FAIL ListObjectsV1" >&2
+  exit 1
+fi
+echo "PASS ListObjectsV1"
+
+status="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H 'x-amz-copy-source: /e2e-bucket/hello.txt' "${BASE}/e2e-bucket/copied.txt")"
+check "CopyObject" "${status}" "200"
+body="$(curl -fsS "${BASE}/e2e-bucket/copied.txt")"
+check "GetObject after copy" "${body}" "hello world"
+
+status="$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "${BASE}/e2e-bucket/copied.txt")"
+check "DeleteCopiedObject" "${status}" "204"
 
 status="$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "${BASE}/e2e-bucket/hello.txt")"
 check "DeleteObject" "${status}" "204"

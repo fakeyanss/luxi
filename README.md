@@ -30,8 +30,9 @@
 - [x] 访问日志（req-id、身份、method、bucket、key、状态、字节、耗时、后端）
 - [x] `/healthz`、`/version`
 - [x] DeleteObjects（M2 提前实现）
-- [ ] Presigned URL（M2）
-- [ ] ListObjects V1（M2）
+- [x] ListObjects V1（M2）
+- [x] CopyObject（M2）
+- [x] Presigned URL（query SigV4，M2）
 - [ ] webdav / nfs / s3 代理后端（M3）
 - [ ] metrics / pprof / reload（M4）
 

@@ -104,6 +104,17 @@ type PutObjectOptions struct {
 	StorageClass string
 }
 
+// CopyObjectOptions carries the copy-source conditions and metadata
+// directive. When ReplaceMetadata is false, source metadata is preserved.
+type CopyObjectOptions struct {
+	PutObjectOptions
+	ReplaceMetadata   bool
+	IfMatch           string
+	IfNoneMatch       string
+	IfModifiedSince   *time.Time
+	IfUnmodifiedSince *time.Time
+}
+
 // MultipartUpload describes an in-progress upload.
 type MultipartUpload struct {
 	UploadID  string
@@ -147,6 +158,7 @@ type StorageBackend interface {
 	GetObject(ctx context.Context, bucket, key string, req GetObjectRequest) (GetObjectResult, error)
 	PutObject(ctx context.Context, bucket, key string, body io.Reader, opts PutObjectOptions) (ObjectInfo, error)
 	DeleteObject(ctx context.Context, bucket, key string) error
+	CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string, opts CopyObjectOptions) (ObjectInfo, error)
 
 	CreateMultipartUpload(ctx context.Context, bucket, key string, opts PutObjectOptions) (MultipartUpload, error)
 	UploadPart(ctx context.Context, bucket, key, uploadID string, partNumber int, body io.Reader) (Part, error)

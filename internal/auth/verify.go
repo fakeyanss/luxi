@@ -12,7 +12,9 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -82,12 +84,27 @@ func (v *Verifier) Verify(r *http.Request) (Result, *domain.S3Error) {
 			}
 		}
 		if id.AccessKey == "" {
+			if parts, err := parsePresignedQuery(r.URL.Query()); err == nil && parts != nil {
+				if found, ok := v.cfg.IdentityByKey(parts.AccessKey); ok {
+					id = found
+				}
+			}
+		}
+		if id.AccessKey == "" {
 			id = v.cfg.Identities[0]
 		}
 		return Result{
 			Principal: Principal{AccessKey: id.AccessKey, AllowedBuckets: id.AllowedBuckets, SkipAuth: true},
 			Body:      r.Body,
 		}, nil
+	}
+
+	if presignedAttempt(r.URL.Query()) {
+		p, serr := parsePresignedQuery(r.URL.Query())
+		if serr != nil {
+			return Result{}, serr
+		}
+		return v.verifyPresigned(r, p)
 	}
 
 	parts, err := parseAuthorization(r.Header.Get("Authorization"))
@@ -138,6 +155,140 @@ func (v *Verifier) Verify(r *http.Request) (Result, *domain.S3Error) {
 	return Result{
 		Principal: Principal{AccessKey: id.AccessKey, AllowedBuckets: id.AllowedBuckets},
 		Body:      body,
+	}, nil
+}
+
+const maxPresignExpires = 7 * 24 * time.Hour
+
+var presignedQueryKeys = []string{
+	"X-Amz-Algorithm", "X-Amz-Credential", "X-Amz-Date",
+	"X-Amz-SignedHeaders", "X-Amz-Expires", "X-Amz-Signature",
+}
+
+// The SDK sets these while rebuilding a presigned URL. X-Amz-Expires is not
+// among them: it must stay in the canonical query because the caller supplied
+// it before signing.
+var presignedGeneratedQueryKeys = []string{
+	"X-Amz-Algorithm", "X-Amz-Credential", "X-Amz-Date",
+	"X-Amz-SignedHeaders", "X-Amz-Signature",
+}
+
+type presignedParts struct {
+	AccessKey    string
+	Date         string
+	Region       string
+	Service      string
+	Terminator   string
+	SignedHeader string
+	Signature    string
+	Expires      time.Duration
+	PayloadHash  string
+	SignTime     time.Time
+}
+
+func presignedAttempt(q url.Values) bool {
+	for _, key := range presignedQueryKeys {
+		if q.Has(key) {
+			return true
+		}
+	}
+	return false
+}
+
+func parsePresignedQuery(q url.Values) (*presignedParts, *domain.S3Error) {
+	if !presignedAttempt(q) {
+		return nil, nil
+	}
+	if q.Get("X-Amz-Algorithm") != "AWS4-HMAC-SHA256" {
+		return nil, signatureMismatch("unsupported presigned algorithm")
+	}
+	scope := strings.Split(q.Get("X-Amz-Credential"), "/")
+	if len(scope) != 5 || scope[0] == "" {
+		return nil, signatureMismatch("malformed presigned credential scope")
+	}
+	signTime, err := time.Parse("20060102T150405Z", q.Get("X-Amz-Date"))
+	if err != nil {
+		return nil, domain.NewS3Error("AccessDenied", "x-amz-date query parameter is malformed", http.StatusForbidden)
+	}
+	expiresSeconds, err := strconv.ParseInt(q.Get("X-Amz-Expires"), 10, 64)
+	if err != nil || expiresSeconds <= 0 || time.Duration(expiresSeconds)*time.Second > maxPresignExpires {
+		return nil, domain.InvalidArgument("x-amz-expires must be between 1 and 604800 seconds")
+	}
+	signature := strings.ToLower(q.Get("X-Amz-Signature"))
+	if !hashRE.MatchString(signature) || q.Get("X-Amz-SignedHeaders") == "" {
+		return nil, signatureMismatch("missing presigned signature or signed headers")
+	}
+	payloadHash := q.Get("X-Amz-Content-Sha256")
+	if payloadHash == "" {
+		payloadHash = "UNSIGNED-PAYLOAD"
+	}
+	return &presignedParts{
+		AccessKey:    scope[0],
+		Date:         scope[1],
+		Region:       scope[2],
+		Service:      scope[3],
+		Terminator:   scope[4],
+		SignedHeader: q.Get("X-Amz-SignedHeaders"),
+		Signature:    signature,
+		Expires:      time.Duration(expiresSeconds) * time.Second,
+		PayloadHash:  payloadHash,
+		SignTime:     signTime,
+	}, nil
+}
+
+func (v *Verifier) verifyPresigned(r *http.Request, p *presignedParts) (Result, *domain.S3Error) {
+	id, ok := v.cfg.IdentityByKey(p.AccessKey)
+	if !ok {
+		return Result{}, signatureMismatch("unknown access key")
+	}
+	if p.Service != "s3" || p.Terminator != "aws4_request" || p.Region != v.region {
+		return Result{}, signatureMismatch("invalid presigned credential scope")
+	}
+	if delta := v.now().Sub(p.SignTime); delta > maxClockSkew || delta < -maxClockSkew {
+		return Result{}, domain.NewS3Error("RequestTimeTooSkewed", "presigned request time differs too much from server time", http.StatusForbidden)
+	}
+	if v.now().After(p.SignTime.Add(p.Expires)) {
+		return Result{}, domain.NewS3Error("AccessDenied", "presigned request has expired", http.StatusForbidden)
+	}
+
+	clone := r.Clone(r.Context())
+	clone.Header = make(http.Header)
+	clone.Host = r.Host
+	for _, name := range strings.Split(p.SignedHeader, ";") {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" || name == "host" {
+			continue
+		}
+		values := r.Header.Values(name)
+		if len(values) > 0 {
+			clone.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
+		}
+	}
+	q := clone.URL.Query()
+	for _, key := range presignedGeneratedQueryKeys {
+		q.Del(key)
+	}
+	clone.URL.RawQuery = q.Encode()
+
+	signer := v4.NewSigner(func(o *v4.SignerOptions) {
+		o.DisableURIPathEscaping = true
+	})
+	creds := aws.Credentials{AccessKeyID: id.AccessKey, SecretAccessKey: id.SecretKey}
+	signedURI, _, err := signer.PresignHTTP(context.Background(), creds, clone, p.PayloadHash, "s3", p.Region, p.SignTime)
+	if err != nil {
+		return Result{}, domain.NewS3Error("AccessDenied", "unable to calculate presigned signature", http.StatusForbidden)
+	}
+	parsed, err := url.Parse(signedURI)
+	if err != nil {
+		return Result{}, domain.NewS3Error("AccessDenied", "unable to parse presigned signature", http.StatusForbidden)
+	}
+	expected := strings.ToLower(parsed.Query().Get("X-Amz-Signature"))
+	if subtle.ConstantTimeCompare([]byte(expected), []byte(p.Signature)) != 1 {
+		return Result{}, signatureMismatch("presigned signature does not match")
+	}
+	return Result{
+		Principal: Principal{AccessKey: id.AccessKey, AllowedBuckets: id.AllowedBuckets},
+		Body:      r.Body,
 	}, nil
 }
 
