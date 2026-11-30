@@ -9,41 +9,118 @@
 >
 > 这个项目的原型，源自他在工作中实现的一套存储网关服务：以百度 BOS 协议为入口，向内桥接 S3 兼容对象存储，或本地文件系统、NFS 等，用以简化视频转码云服务在私有化交付中的存储接入。
 
-无状态 S3 网关：对外提供 AWS S3 协议，内部按配置把 bucket 路由到本地文件系统 / NFS，并以各后端自己的凭证重签访问。
+无状态 S3 网关：对外提供 AWS S3 协议，内部按配置把 bucket 路由到本地文件系统 / NFS / S3 兼容对象存储 / WebDAV，并以各后端自己的凭证重签访问。
 
 核心边界：**luxi 不持有元数据。关掉 luxi，后端数据仍是原生状态，可被其他工具直接读取。**
 
 设计大纲见 [docs/design.md](docs/design.md)。
 
-## 当前状态
+## 1. 功能清单
 
-本分支 `feat/stateless-s3-gateway` 用新实现替换了旧原型，完成 M0 + 大部分 M1：
+**S3 协议网关**
 
-- [x] module 统一为 `github.com/fakeyanss/luxi`
-- [x] 配置加载、环境变量占位、启动期强校验
-- [x] 分层：`api` / `auth` / `namespace` / `backend` / `contracts`
-- [x] SigV4 校验（header，含 `aws-chunked` 流式上传）、身份与 bucket 白名单
-- [x] 命名空间：静态 mount 优先 + 单后端动态区
-- [x] local 后端：桶/对象闭环、Range、conditional、原子写、符号链接逃逸防护
-- [x] 集中式 `.luxi_meta` 镜像树，数据树原生可读
-- [x] Multipart 全套（Create / UploadPart / Complete / Abort / ListParts / ListMultipartUploads）
-- [x] 访问日志（req-id、身份、method、bucket、key、状态、字节、耗时、后端）
-- [x] `/healthz`、`/version`
-- [x] DeleteObjects（M2 提前实现）
-- [x] ListObjects V1（M2）
-- [x] CopyObject（M2）
-- [x] Presigned URL（query SigV4，M2）
-- [x] webdav / nfs / s3 代理后端（M3）
-- [x] metrics / pprof / reload（M4）
+- 桶操作：CreateBucket、HeadBucket、DeleteBucket、ListBuckets
+- 对象操作：PutObject、GetObject、HeadObject、DeleteObject、DeleteObjects、CopyObject
+- 列举：ListObjects V1（marker 分页）、ListObjects V2（continuation-token 分页）、delimiter / common prefixes
+- 传输：Range 单段读取、If-Match / If-None-Match 等条件头、`aws-chunked` 流式上传
+- Multipart：CreateMultipartUpload、UploadPart、CompleteMultipartUpload、AbortMultipartUpload、ListParts、ListMultipartUploads
+- Presigned URL：query SigV4 校验，含过期时间与参数篡改检测
 
-## 目录结构
+**鉴权与安全**
+
+- SigV4 校验（header 与 query），身份列表 + bucket 白名单
+- 两段信任链：客户端用 luxi 凭证签名，后端用各自凭证重签，客户端 `Authorization` 不透传
+- 环境变量占位符注入凭证；配置权限与 `skip_auth: true` 启动时告警
+- key 逐段转义、保留前缀拒绝、符号链接逃逸拒绝、原子写（临时文件 + rename）
+
+**存储后端**
+
+- 静态 mount 优先 + 单后端动态区兜底；只读 mount 返回 `403 AccessDenied`
+- local / NFS：原生目录结构，元数据集中放在 bucket 根下的 `.luxi_meta` 镜像树
+- S3 兼容后端：AWS SDK v2 重签、流式读写、元数据保留、multipart 全覆盖
+- WebDAV：MKCOL / PROPFIND / GET / HEAD / PUT / DELETE；不支持的能力由 capability 返回 `501`
+
+**运维**
+
+- 访问日志：req-id、身份、method、bucket、key、状态码、字节数、耗时、命中后端、上游状态码
+- `/healthz`、`/version`
+- `/metrics`：Prometheus 文本格式，请求数、延迟 summary、响应字节数
+- `/debug/pprof/`：由 `server.pprof_enabled` 开启
+- `SIGHUP` 重新加载配置：重建依赖图并原子替换，失败时保留旧配置
+
+## 2. 架构图
+
+### 分层
+
+```mermaid
+flowchart TB
+    C["S3 客户端"] --> A["api<br/>路由 · XML · 错误码 · req-id · 访问日志"]
+    A --> U["auth<br/>SigV4(header / presigned) · aws-chunked<br/>身份与 bucket 白名单"]
+    U --> N["namespace<br/>bucket 到 backend/target 解析"]
+    N --> K["contracts.StorageBackend<br/>能力位 capability"]
+    K --> L["local / NFS<br/>原生目录 + .luxi_meta"]
+    K --> S["S3 兼容存储<br/>SDK 重签"]
+    K --> W["WebDAV<br/>MKCOL / PROPFIND / PUT"]
+```
+
+协议层不认得后端，后端不认得 HTTP；中间由 namespace 把 `(bucket, key)` 翻译成 `(backend, target)`。
+
+### 两段信任链
+
+```mermaid
+sequenceDiagram
+    participant C as S3 客户端
+    participant L as luxi
+    participant B as 存储后端
+    C->>L: ① 用 luxi 的 AK/SK 签名
+    L->>B: ② 用该后端的 AK/SK 重签
+```
+
+两段凭证完全独立。客户端的 `Authorization`、`Host`、`x-amz-date`、`x-amz-content-sha256`、`x-amz-security-token` 一律丢弃，只按业务语义透传 `Content-Type`、`Content-MD5`、`Range`、条件头、`x-amz-meta-*` 等。
+
+## 3. 快速开始
+
+```bash
+make build
+./target/luxi -c conf/default.yaml
+```
+
+默认监听 `:9000`，动态区根目录 `./data/luxi-buckets`，默认身份为 `luxi` / `luxi-secret-change-me`，且 `skip_auth: true` 方便本地调试。
+
+```bash
+# 建桶并写入对象（默认配置跳过验签）
+curl -X PUT http://127.0.0.1:9000/hello-bucket
+printf 'hello luxi\n' | curl -X PUT --data-binary @- http://127.0.0.1:9000/hello-bucket/hello.txt
+curl http://127.0.0.1:9000/hello-bucket/hello.txt
+curl http://127.0.0.1:9000/hello-bucket?list-type=2
+```
+
+生产环境请通过配置文件覆盖密钥，并把凭证放进环境变量占位符：
+
+```yaml
+server:
+  skip_auth: false
+
+identities:
+  - access_key: "${LUXI_ACCESS_KEY}"
+    secret_key: "${LUXI_SECRET_KEY}"
+    allowed_buckets: ["prod-bucket"]
+```
+
+配置文件可用 `-c <path>` 指定，也可用 `LUXI_CONFIG` 环境变量指定；`-c embedded` 使用二进制内置配置。world-readable 的配置和 `skip_auth: true` 会在启动时打 WARN。动态区默认不允许删桶，需要时设置 `dynamic.allow_delete_bucket: true`。
+
+运维接口：`/healthz`、`/version`、`/metrics` 默认可用；`pprof_enabled: true` 时暴露 `/debug/pprof/`；发送 `SIGHUP` 触发配置重载。
+
+## 4. 开发
+
+目录结构：
 
 ```
 cmd/luxi/               入口
 conf/                   嵌入式默认配置
 internal/
   api/                  S3 协议层：路由、XML、错误码、响应头
-  app/                  装配与生命周期
+  app/                  装配与生命周期、配置重载
   auth/                 SigV4 校验、身份、流式 chunk 验签
   backend/local/        本地文件系统后端（NFS 复用此实现）
   backend/s3proxy/      S3 兼容后端代理（上游重签）
@@ -52,48 +129,31 @@ internal/
   contracts/            后端接口与 DTO
   domain/               与协议/后端无关的值对象和错误
   namespace/            bucket -> backend/target 解析
-  observability/        访问日志
+  observability/        访问日志、metrics
 pkg/                    可复用工具
 scripts/e2e.sh          本地端到端脚本
 ```
 
-## 快速开始
+常用命令：
 
 ```bash
-make build
-./target/luxi -c conf/default.yaml
+make build   # 构建 ./target/luxi
+make test    # go test ./...
+make vet     # go vet ./...
+make run     # 用默认配置启动
+make e2e     # 拉起真实进程并跑端到端检查
 ```
 
-默认监听 `:9000`，动态区根目录 `./data/luxi-buckets`，默认身份为 `luxi` / `luxi-secret-change-me`。生产环境请通过配置文件覆盖密钥，并把凭证放进环境变量占位符：
+`make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。SigV4 的兼容性由单元测试用 AWS SDK 签名请求验证，包括 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 分片验签。
 
-```yaml
-identities:
-  - access_key: "${LUXI_ACCESS_KEY}"
-    secret_key: "${LUXI_SECRET_KEY}"
-    allowed_buckets: ["prod-bucket"]
-```
-
-配置文件可从 `-c <path>` 指定，也可以用 `LUXI_CONFIG` 环境变量指定；`-c embedded` 使用二进制内置配置。world-readable 配置和 `skip_auth: true` 会在启动时打 WARN。
-
-运维面：`/metrics` 默认开启（Prometheus 文本格式）；`pprof_enabled: true` 时暴露 `/debug/pprof/`；向进程发送 `SIGHUP` 会重新加载配置并原子替换依赖，失败时保留旧配置。
-
-## 验证
-
-```bash
-make test
-make vet
-make e2e
-```
-
-`make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖建桶、列举、Put/Get/Range、Multipart 和删桶。SigV4 的兼容性由单元测试用 AWS SDK 签名请求验证，包括 URI 编码、query 排序和 `aws-chunked` 分片验签。
-
-## 已知边界
+### 已知边界
 
 - 只支持 path-style 请求，虚拟 host-style 未实现。
-- `ListObjects V2` 单字节 delimiter、单段 Range；多段 Range 返回 `InvalidArgument`。
+- 单字节 delimiter、单段 Range；多段 Range 返回 `InvalidArgument`。
 - 本地后端禁止跟随指向 bucket root 之外的符号链接；列举时跳过所有符号链接。
 - 动态区只归属一个 backend；静态 mount 优先，创建同名 bucket 返回 `BucketAlreadyExists`。
 - `.luxi_meta` 是可整体删除的元数据镜像；删掉后数据仍可读，ETag 会按 size 变化按需重算。
 - NFS 复用 local 后端；一致性、`rename` 原子性和锁语义取决于服务端。
-- S3 代理后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。
-- WebDAV 后端不支持 Range、conditional、CopyObject、multipart 与 delimiter 列举，能力位会如实返回 `501`。
+- S3 代理后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。对非 `io.Seeker` 输入，PutObject / UploadPart 返回的大小为 0，Head / Get / List 返回准确大小。
+- WebDAV 后端不支持 Range、条件头、CopyObject、multipart 和 delimiter 列举，能力位会如实返回 `501`。
+- AWS CLI、rclone 与 5GB 大文件场景尚未实跑；外部 minio / WebDAV 服务未做联调，S3 / WebDAV 后端通过包内 `httptest` 集成测试覆盖。
