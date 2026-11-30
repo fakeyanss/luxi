@@ -76,6 +76,13 @@ check() {
 health="$(curl -fsS "${BASE}/healthz")"
 check "healthz" "${health}" "ok"
 
+metrics="$(curl -fsS "${BASE}/metrics")"
+if [[ "${metrics}" != *"luxi_http_requests_total"* ]]; then
+  echo "FAIL metrics" >&2
+  exit 1
+fi
+echo "PASS metrics"
+
 status="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT "${BASE}/e2e-bucket")"
 check "CreateBucket" "${status}" "200"
 

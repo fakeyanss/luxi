@@ -14,8 +14,8 @@ import (
 	"github.com/fakeyanss/luxi/internal/namespace"
 )
 
-func (h *handler) listBuckets(w http.ResponseWriter, r *http.Request, state *requestState) *domain.S3Error {
-	names, err := h.deps.Resolver.BucketNames(r.Context())
+func (h *Handler) listBuckets(w http.ResponseWriter, r *http.Request, state *requestState) *domain.S3Error {
+	names, err := h.current().Resolver.BucketNames(r.Context())
 	if err != nil {
 		return domain.MapError(err)
 	}
@@ -35,7 +35,7 @@ func (h *handler) listBuckets(w http.ResponseWriter, r *http.Request, state *req
 	return nil
 }
 
-func (h *handler) handleBucket(w http.ResponseWriter, r *http.Request, state *requestState, escapedBucket string) *domain.S3Error {
+func (h *Handler) handleBucket(w http.ResponseWriter, r *http.Request, state *requestState, escapedBucket string) *domain.S3Error {
 	bucket, serr := decodeBucket(escapedBucket)
 	if serr != nil {
 		return serr
@@ -99,7 +99,7 @@ func usesListObjectsV2(q url.Values) bool {
 	return q.Get("list-type") == "2" || q.Has("continuation-token") || q.Has("start-after")
 }
 
-func (h *handler) listObjects(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
+func (h *Handler) listObjects(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
 	if !usesListObjectsV2(r.URL.Query()) {
 		return h.listObjectsV1(w, r, state, bucket)
 	}
@@ -126,7 +126,7 @@ func (h *handler) listObjects(w http.ResponseWriter, r *http.Request, state *req
 	return nil
 }
 
-func (h *handler) listObjectsV1(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
+func (h *Handler) listObjectsV1(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
 	q := r.URL.Query()
 	req, result, maxKeys, serr := h.collectListObjects(r, state, bucket, q)
 	if serr != nil {
@@ -153,7 +153,7 @@ func (h *handler) listObjectsV1(w http.ResponseWriter, r *http.Request, state *r
 	return nil
 }
 
-func (h *handler) collectListObjects(r *http.Request, state *requestState, bucket string, q url.Values) (contracts.ListObjectsRequest, contracts.ListObjectsResult, int, *domain.S3Error) {
+func (h *Handler) collectListObjects(r *http.Request, state *requestState, bucket string, q url.Values) (contracts.ListObjectsRequest, contracts.ListObjectsResult, int, *domain.S3Error) {
 	target, serr := h.resolve(bucket, state, false)
 	if serr != nil {
 		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, serr
@@ -219,7 +219,7 @@ func lastListEntry(result contracts.ListObjectsResult) string {
 	return ""
 }
 
-func (h *handler) handleObject(w http.ResponseWriter, r *http.Request, state *requestState, escapedBucket, escapedKey string) *domain.S3Error {
+func (h *Handler) handleObject(w http.ResponseWriter, r *http.Request, state *requestState, escapedBucket, escapedKey string) *domain.S3Error {
 	bucket, serr := decodeBucket(escapedBucket)
 	if serr != nil {
 		return serr
@@ -273,7 +273,7 @@ func (h *handler) handleObject(w http.ResponseWriter, r *http.Request, state *re
 	}
 }
 
-func (h *handler) getObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
+func (h *Handler) getObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
 	cap := target.Backend.Capability()
 	req := contracts.GetObjectRequest{}
 	conds, serr := parseConditions(r)
@@ -319,7 +319,7 @@ func (h *handler) getObject(w http.ResponseWriter, r *http.Request, state *reque
 	return nil
 }
 
-func (h *handler) headObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
+func (h *Handler) headObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
 	info, err := target.Backend.HeadObject(r.Context(), bucket, key)
 	if err != nil {
 		return domain.MapError(err)
@@ -337,9 +337,9 @@ func (h *handler) headObject(w http.ResponseWriter, r *http.Request, state *requ
 	return nil
 }
 
-func (h *handler) putObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
+func (h *Handler) putObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
 	opts := putOptionsFromHeaders(r.Header)
-	body := limitBody(r.Body, h.deps.Config.Server.MaxBodySize)
+	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize)
 	info, err := target.Backend.PutObject(r.Context(), bucket, key, body, opts)
 	if err != nil {
 		return domain.MapError(err)
@@ -350,7 +350,7 @@ func (h *handler) putObject(w http.ResponseWriter, r *http.Request, state *reque
 	return nil
 }
 
-func (h *handler) copyObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
+func (h *Handler) copyObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
 	if !target.Backend.Capability().Copy {
 		return domain.NotImplemented("CopyObject is not supported by this backend")
 	}
@@ -417,7 +417,7 @@ func parseCopySource(raw string) (string, string, *domain.S3Error) {
 	return parts[0], key, nil
 }
 
-func (h *handler) deleteObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
+func (h *Handler) deleteObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
 	if err := target.Backend.DeleteObject(r.Context(), bucket, key); err != nil {
 		return domain.MapError(err)
 	}
@@ -426,7 +426,7 @@ func (h *handler) deleteObject(w http.ResponseWriter, r *http.Request, state *re
 	return nil
 }
 
-func (h *handler) createMultipart(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
+func (h *Handler) createMultipart(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
 	if !target.Backend.Capability().Multipart {
 		return domain.NotImplemented("multipart uploads are not supported by this backend")
 	}
@@ -439,7 +439,7 @@ func (h *handler) createMultipart(w http.ResponseWriter, r *http.Request, state 
 	return nil
 }
 
-func (h *handler) uploadPart(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key, uploadID string, q url.Values) *domain.S3Error {
+func (h *Handler) uploadPart(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key, uploadID string, q url.Values) *domain.S3Error {
 	if !target.Backend.Capability().Multipart {
 		return domain.NotImplemented("multipart uploads are not supported by this backend")
 	}
@@ -447,7 +447,7 @@ func (h *handler) uploadPart(w http.ResponseWriter, r *http.Request, state *requ
 	if err != nil || n < 1 || n > 10000 {
 		return domain.InvalidArgument("partNumber must be an integer between 1 and 10000")
 	}
-	body := limitBody(r.Body, h.deps.Config.Server.MaxBodySize)
+	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize)
 	part, err := target.Backend.UploadPart(r.Context(), bucket, key, uploadID, n, body)
 	if err != nil {
 		return domain.MapError(err)
@@ -458,12 +458,12 @@ func (h *handler) uploadPart(w http.ResponseWriter, r *http.Request, state *requ
 	return nil
 }
 
-func (h *handler) completeMultipart(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key, uploadID string) *domain.S3Error {
+func (h *Handler) completeMultipart(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key, uploadID string) *domain.S3Error {
 	if !target.Backend.Capability().Multipart {
 		return domain.NotImplemented("multipart uploads are not supported by this backend")
 	}
 	var req completeMultipartRequestXML
-	if err := decodeXML(limitBody(r.Body, h.deps.Config.Server.MaxBodySize), &req); err != nil {
+	if err := decodeXML(limitBody(r.Body, h.current().Config.Server.MaxBodySize), &req); err != nil {
 		return domain.InvalidArgument("malformed CompleteMultipartUpload body")
 	}
 	parts := make([]contracts.CompletePart, 0, len(req.Parts))
@@ -484,7 +484,7 @@ func (h *handler) completeMultipart(w http.ResponseWriter, r *http.Request, stat
 	return nil
 }
 
-func (h *handler) abortMultipart(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key, uploadID string) *domain.S3Error {
+func (h *Handler) abortMultipart(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key, uploadID string) *domain.S3Error {
 	if !target.Backend.Capability().Multipart {
 		return domain.NotImplemented("multipart uploads are not supported by this backend")
 	}
@@ -496,7 +496,7 @@ func (h *handler) abortMultipart(w http.ResponseWriter, r *http.Request, state *
 	return nil
 }
 
-func (h *handler) listParts(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key, uploadID string) *domain.S3Error {
+func (h *Handler) listParts(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key, uploadID string) *domain.S3Error {
 	if !target.Backend.Capability().Multipart {
 		return domain.NotImplemented("multipart uploads are not supported by this backend")
 	}
@@ -513,7 +513,7 @@ func (h *handler) listParts(w http.ResponseWriter, r *http.Request, state *reque
 	return nil
 }
 
-func (h *handler) listMultipartUploads(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
+func (h *Handler) listMultipartUploads(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
 	target, serr := h.resolve(bucket, state, false)
 	if serr != nil {
 		return serr
@@ -537,7 +537,7 @@ func (h *handler) listMultipartUploads(w http.ResponseWriter, r *http.Request, s
 	return nil
 }
 
-func (h *handler) deleteObjects(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
+func (h *Handler) deleteObjects(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *domain.S3Error {
 	target, serr := h.resolve(bucket, state, true)
 	if serr != nil {
 		return serr
@@ -546,7 +546,7 @@ func (h *handler) deleteObjects(w http.ResponseWriter, r *http.Request, state *r
 		return domain.NotImplemented("DeleteObjects is not supported by this backend")
 	}
 	var req deleteObjectsXML
-	if err := decodeXML(limitBody(r.Body, h.deps.Config.Server.MaxBodySize), &req); err != nil {
+	if err := decodeXML(limitBody(r.Body, h.current().Config.Server.MaxBodySize), &req); err != nil {
 		return domain.InvalidArgument("malformed DeleteObjects body")
 	}
 	result := deleteResultXML{Xmlns: s3Namespace}
@@ -577,8 +577,8 @@ func (h *handler) deleteObjects(w http.ResponseWriter, r *http.Request, state *r
 	return nil
 }
 
-func (h *handler) resolveForBucketOp(bucket string, state *requestState, creating bool) (namespace.Target, *domain.S3Error) {
-	target, serr := h.deps.Resolver.ResolveForBucketOperation(bucket, creating)
+func (h *Handler) resolveForBucketOp(bucket string, state *requestState, creating bool) (namespace.Target, *domain.S3Error) {
+	target, serr := h.current().Resolver.ResolveForBucketOperation(bucket, creating)
 	if serr != nil {
 		return target, serr
 	}

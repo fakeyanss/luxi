@@ -30,9 +30,10 @@ func Main(args []string) error {
 		return err
 	}
 
+	handler := api.NewHandler(deps)
 	srv := &http.Server{
 		Addr:              cfg.Server.Addr,
-		Handler:           api.NewHandler(deps),
+		Handler:           handler,
 		ReadTimeout:       cfg.Server.ReadTimeoutD,
 		WriteTimeout:      cfg.Server.WriteTimeoutD,
 		ReadHeaderTimeout: cfg.Server.ReadTimeoutD,
@@ -42,5 +43,11 @@ func Main(args []string) error {
 		Bool("skip_auth", cfg.Server.SkipAuth).
 		Int64("max_body_size", cfg.Server.MaxBodySize).
 		Msg("luxi gateway starting")
-	return serve(srv)
+	return serve(srv, func() {
+		if err := reloadConfig(settings.ConfigPath, handler); err != nil {
+			log.Error().Err(err).Msg("configuration reload failed; keeping previous configuration")
+			return
+		}
+		log.Info().Msg("configuration reloaded")
+	})
 }

@@ -17,9 +17,16 @@ import (
 )
 
 func newTestServer(t *testing.T) *httptest.Server {
+	return newTestServerWith(t, nil)
+}
+
+func newTestServerWith(t *testing.T, mutate func(*config.Config)) *httptest.Server {
 	t.Helper()
 	cfg := config.Default()
 	cfg.Server.SkipAuth = true
+	if mutate != nil {
+		mutate(cfg)
+	}
 	backend, err := local.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +37,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 		Resolver:  resolver,
 		Auth:      auth.NewVerifier(cfg, "us-east-1"),
 		AccessLog: observability.NewAccessLogger(zerolog.Nop()),
+		Metrics:   observability.NewMetrics(),
 		Version:   "test",
 	}
 	return httptest.NewServer(NewHandler(deps))
@@ -158,6 +166,22 @@ func TestCopyObject(t *testing.T) {
 	status, body, headers = request(t, client, http.MethodGet, srv.URL+"/dst-bucket/replaced.txt", "", nil)
 	if status != http.StatusOK || headers.Get("Content-Type") != "application/octet-stream" || headers.Get("X-Amz-Meta-Who") != "new" {
 		t.Fatalf("replaced copy = %d %q %v", status, body, headers)
+	}
+}
+
+func TestOperationalEndpoints(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+
+	status, body, _ := request(t, client, http.MethodGet, srv.URL+"/metrics", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, "luxi_http_requests_total") {
+		t.Fatalf("metrics endpoint = %d %s", status, body)
+	}
+	pprofSrv := newTestServerWith(t, func(cfg *config.Config) { cfg.Server.PprofEnabled = true })
+	defer pprofSrv.Close()
+	if status, body, _ := request(t, pprofSrv.Client(), http.MethodGet, pprofSrv.URL+"/debug/pprof/", "", nil); status != http.StatusOK || !strings.Contains(body, "Types of profiles available") {
+		t.Fatalf("pprof endpoint = %d %s", status, body)
 	}
 }
 

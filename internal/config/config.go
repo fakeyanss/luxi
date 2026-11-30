@@ -38,13 +38,15 @@ type Config struct {
 
 // ServerConfig controls the HTTP listener and request limits.
 type ServerConfig struct {
-	Addr          string        `yaml:"addr"`
-	ReadTimeout   string        `yaml:"read_timeout"`
-	WriteTimeout  string        `yaml:"write_timeout"`
-	MaxBodySize   int64         `yaml:"max_body_size"`
-	SkipAuth      bool          `yaml:"skip_auth"`
-	ReadTimeoutD  time.Duration `yaml:"-"`
-	WriteTimeoutD time.Duration `yaml:"-"`
+	Addr           string        `yaml:"addr"`
+	ReadTimeout    string        `yaml:"read_timeout"`
+	WriteTimeout   string        `yaml:"write_timeout"`
+	MaxBodySize    int64         `yaml:"max_body_size"`
+	SkipAuth       bool          `yaml:"skip_auth"`
+	MetricsEnabled bool          `yaml:"metrics_enabled"`
+	PprofEnabled   bool          `yaml:"pprof_enabled"`
+	ReadTimeoutD   time.Duration `yaml:"-"`
+	WriteTimeoutD  time.Duration `yaml:"-"`
 }
 
 // LogConfig controls structured logging.
@@ -114,12 +116,14 @@ type WebDAVBackend struct {
 func Default() *Config {
 	return &Config{
 		Server: ServerConfig{
-			Addr:          ":9000",
-			ReadTimeout:   "30s",
-			WriteTimeout:  "30s",
-			MaxBodySize:   defaultMaxBody,
-			ReadTimeoutD:  30 * time.Second,
-			WriteTimeoutD: 30 * time.Second,
+			Addr:           ":9000",
+			ReadTimeout:    "30s",
+			WriteTimeout:   "30s",
+			MaxBodySize:    defaultMaxBody,
+			MetricsEnabled: true,
+			PprofEnabled:   false,
+			ReadTimeoutD:   30 * time.Second,
+			WriteTimeoutD:  30 * time.Second,
 		},
 		Log: LogConfig{Level: "info", Format: "console", MaxSize: 100, MaxBackups: 7, MaxAge: 30},
 		Identities: []IdentityConfig{{

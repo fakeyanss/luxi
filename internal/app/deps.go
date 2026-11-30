@@ -55,6 +55,7 @@ func buildAPI(cfg *config.Config) (api.Dependencies, error) {
 		Resolver:  resolver,
 		Auth:      auth.NewVerifier(cfg, DefaultRegion),
 		AccessLog: observability.NewAccessLogger(*logger.Logger),
+		Metrics:   observability.NewMetrics(),
 		Version:   Version,
 	}, nil
 }

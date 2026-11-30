@@ -6,8 +6,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/pprof"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/auth"
@@ -25,11 +27,31 @@ type Dependencies struct {
 	Resolver  *namespace.Resolver
 	Auth      *auth.Verifier
 	AccessLog *observability.AccessLogger
+	Metrics   *observability.Metrics
 	Version   string
 }
 
-type handler struct {
-	deps Dependencies
+// Handler is the root HTTP handler. Dependencies are held behind an atomic
+// pointer so SIGHUP can swap a fully rebuilt configuration without racing
+// in-flight requests.
+type Handler struct {
+	depsPtr atomic.Pointer[Dependencies]
+}
+
+// NewHandler builds the root HTTP handler.
+func NewHandler(deps Dependencies) *Handler {
+	h := &Handler{}
+	h.depsPtr.Store(&deps)
+	return h
+}
+
+// Update atomically replaces the dependencies used by new requests.
+func (h *Handler) Update(deps Dependencies) {
+	h.depsPtr.Store(&deps)
+}
+
+func (h *Handler) current() *Dependencies {
+	return h.depsPtr.Load()
 }
 
 type ctxKey int
@@ -47,12 +69,8 @@ type requestState struct {
 	upstreamStatus int
 }
 
-// NewHandler builds the root HTTP handler.
-func NewHandler(deps Dependencies) http.Handler {
-	return &handler{deps: deps}
-}
-
-func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	deps := h.current()
 	rec := &responseRecorder{ResponseWriter: w, status: http.StatusOK}
 	reqID := r.Header.Get("X-Amz-Request-Id")
 	if reqID == "" {
@@ -67,14 +85,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
 	defer func() {
+		elapsed := time.Since(start)
 		if p := recover(); p != nil {
 			log.Error().Str("req_id", reqID).Str("panic", fmt.Sprint(p)).Str("stack", string(debug.Stack())).Msg("recovered panic in api")
 			if !rec.wrote {
 				writeError(rec, r, domain.InternalError("we encountered an internal error, please try again"))
 			}
 		}
-		if h.deps.AccessLog != nil {
-			h.deps.AccessLog.Log(observability.Fields{
+		if deps.AccessLog != nil {
+			deps.AccessLog.Log(observability.Fields{
 				RequestID:      reqID,
 				Identity:       state.principal.AccessKey,
 				Method:         r.Method,
@@ -82,10 +101,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Key:            state.key,
 				Status:         rec.status,
 				Bytes:          rec.bytes,
-				Duration:       time.Since(start),
+				Duration:       elapsed,
 				Backend:        state.backend,
 				UpstreamStatus: state.upstreamStatus,
 			})
+		}
+		if deps.Metrics != nil && !isOperationalPath(r.URL.Path) {
+			deps.Metrics.Observe(r.Method, rec.status, state.backend, rec.bytes, elapsed)
 		}
 	}()
 
@@ -94,11 +116,17 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeText(rec, http.StatusOK, "ok\n")
 		return
 	case r.URL.Path == "/version" && r.Method == http.MethodGet:
-		writeText(rec, http.StatusOK, h.deps.Version+"\n")
+		writeText(rec, http.StatusOK, deps.Version+"\n")
+		return
+	case deps.Config.Server.MetricsEnabled && r.URL.Path == "/metrics" && r.Method == http.MethodGet:
+		deps.Metrics.Handler().ServeHTTP(rec, r)
+		return
+	case deps.Config.Server.PprofEnabled && strings.HasPrefix(r.URL.Path, "/debug/pprof/"):
+		servePprof(rec, r)
 		return
 	}
 
-	authResult, serr := h.deps.Auth.Verify(r)
+	authResult, serr := h.current().Auth.Verify(r)
 	if serr != nil {
 		writeError(rec, r, serr)
 		return
@@ -111,7 +139,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, state *requestState) *domain.S3Error {
+func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, state *requestState) *domain.S3Error {
 	escaped := r.URL.EscapedPath()
 	if escaped == "" || escaped == "/" {
 		if r.Method != http.MethodGet {
@@ -127,15 +155,15 @@ func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, state *reques
 	return h.handleObject(w, r, state, parts[0], parts[1])
 }
 
-func (h *handler) resolve(bucket string, state *requestState, write bool) (namespace.Target, *domain.S3Error) {
+func (h *Handler) resolve(bucket string, state *requestState, write bool) (namespace.Target, *domain.S3Error) {
 	var (
 		target namespace.Target
 		serr   *domain.S3Error
 	)
 	if write {
-		target, serr = h.deps.Resolver.ResolveForWrite(bucket)
+		target, serr = h.current().Resolver.ResolveForWrite(bucket)
 	} else {
-		target, serr = h.deps.Resolver.Resolve(bucket)
+		target, serr = h.current().Resolver.Resolve(bucket)
 	}
 	if serr != nil {
 		return target, serr
@@ -157,6 +185,28 @@ func stateFrom(ctx context.Context) *requestState {
 		return v
 	}
 	return &requestState{}
+}
+
+func isOperationalPath(path string) bool {
+	return path == "/healthz" || path == "/version" || path == "/metrics" || strings.HasPrefix(path, "/debug/pprof/")
+}
+
+func servePprof(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	switch path {
+	case "/debug/pprof/":
+		pprof.Index(w, r)
+	case "/debug/pprof/cmdline":
+		pprof.Cmdline(w, r)
+	case "/debug/pprof/profile":
+		pprof.Profile(w, r)
+	case "/debug/pprof/symbol":
+		pprof.Symbol(w, r)
+	case "/debug/pprof/trace":
+		pprof.Trace(w, r)
+	default:
+		pprof.Handler(strings.TrimPrefix(path, "/debug/pprof/")).ServeHTTP(w, r)
+	}
 }
 
 // responseRecorder captures status and byte count for the access log while
