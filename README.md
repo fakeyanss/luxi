@@ -34,7 +34,7 @@
 - [x] CopyObject（M2）
 - [x] Presigned URL（query SigV4，M2）
 - [x] webdav / nfs / s3 代理后端（M3）
-- [ ] metrics / pprof / reload（M4）
+- [x] metrics / pprof / reload（M4）
 
 ## 目录结构
 
@@ -74,6 +74,8 @@ identities:
 ```
 
 配置文件可从 `-c <path>` 指定，也可以用 `LUXI_CONFIG` 环境变量指定；`-c embedded` 使用二进制内置配置。world-readable 配置和 `skip_auth: true` 会在启动时打 WARN。
+
+运维面：`/metrics` 默认开启（Prometheus 文本格式）；`pprof_enabled: true` 时暴露 `/debug/pprof/`；向进程发送 `SIGHUP` 会重新加载配置并原子替换依赖，失败时保留旧配置。
 
 ## 验证
 

@@ -13,29 +13,37 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-func serve(srv *http.Server) error {
+func serve(srv *http.Server, onReload func()) error {
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- srv.ListenAndServe()
 	}()
 
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigCh)
 
-	select {
-	case err := <-errCh:
-		if errors.Is(err, http.ErrServerClosed) {
+	for {
+		select {
+		case err := <-errCh:
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
+			return err
+		case sig := <-sigCh:
+			if sig == syscall.SIGHUP {
+				if onReload != nil {
+					go onReload()
+				}
+				continue
+			}
+			log.Info().Str("signal", sig.String()).Msg("shutting down")
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := srv.Shutdown(ctx); err != nil {
+				return fmt.Errorf("shutdown: %w", err)
+			}
 			return nil
 		}
-		return err
-	case sig := <-sigCh:
-		log.Info().Str("signal", sig.String()).Msg("shutting down")
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(ctx); err != nil {
-			return fmt.Errorf("shutdown: %w", err)
-		}
-		return nil
 	}
 }
