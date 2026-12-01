@@ -132,6 +132,8 @@ internal/
   observability/        访问日志、metrics
 pkg/                    可复用工具
 scripts/e2e.sh          本地端到端脚本
+scripts/compat.sh       boto3 客户端兼容性脚本
+scripts/compat_test.py  兼容性检查用例
 ```
 
 常用命令：
@@ -140,11 +142,15 @@ scripts/e2e.sh          本地端到端脚本
 make build   # 构建 ./target/luxi
 make test    # go test ./...
 make vet     # go vet ./...
-make run     # 用默认配置启动
-make e2e     # 拉起真实进程并跑端到端检查
+make run           # 用默认配置启动
+make e2e           # 拉起真实进程并跑端到端检查
+make compat        # boto3（AWS CLI 同款 SDK）兼容性检查，自动准备 Python 虚拟环境
+make e2e-backends  # S3 代理 / WebDAV 后端集成测试
 ```
 
-`make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。SigV4 的兼容性由单元测试用 AWS SDK 签名请求验证，包括 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 分片验签。
+`make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。
+
+`make compat` 用 `skip_auth: false` 拉起真实进程，通过 boto3 走完整 SigV4 流程，覆盖桶/对象生命周期、Range、条件头、CopyObject、批量删、presigned PUT/GET，以及 `S3Transfer` 触发的 6MB 分片上传/下载。它会自动在 `target/compat-venv` 创建虚拟环境并安装 boto3（需要可访问 PyPI）。单元测试另用 AWS SDK 签名请求验证 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 验签。
 
 ### 已知边界
 
@@ -156,4 +162,5 @@ make e2e     # 拉起真实进程并跑端到端检查
 - NFS 复用 local 后端；一致性、`rename` 原子性和锁语义取决于服务端。
 - S3 代理后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。对非 `io.Seeker` 输入，PutObject / UploadPart 返回的大小为 0，Head / Get / List 返回准确大小。
 - WebDAV 后端不支持 Range、条件头、CopyObject、multipart 和 delimiter 列举，能力位会如实返回 `501`。
-- AWS CLI、rclone 与 5GB 大文件场景尚未实跑；外部 minio / WebDAV 服务未做联调，S3 / WebDAV 后端通过包内 `httptest` 集成测试覆盖。
+- AWS CLI、mc、rclone 本机未安装，未直接实跑；boto3 兼容性脚本覆盖了它们依赖的核心 SDK 流程。5GB 大文件未实跑，改用 6MB 分片上传/下载验证流式路径。
+- 外部 minio / WebDAV 服务未做联调；S3 / WebDAV 后端通过包内 `httptest` 集成测试覆盖（`make e2e-backends`）。

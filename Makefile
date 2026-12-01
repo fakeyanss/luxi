@@ -24,7 +24,13 @@ run: set-env
 e2e: build
 	bash $(CURDIR)/scripts/e2e.sh
 
+compat: build
+	bash $(CURDIR)/scripts/compat.sh
+
+e2e-backends: set-env
+	go test -count=1 -v ./internal/backend/s3proxy ./internal/backend/webdav
+
 clean:
 	rm -rf $(CURDIR)/target
 
-.PHONY: all set-env test vet build run e2e clean
+.PHONY: all set-env test vet build run e2e compat e2e-backends clean

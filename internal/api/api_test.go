@@ -169,6 +169,30 @@ func TestCopyObject(t *testing.T) {
 	}
 }
 
+// boto3 sends x-amz-copy-source as "bucket/key" without a leading slash.
+func TestCopyObjectAcceptsRelativeCopySource(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	for _, bucket := range []string{"src-bucket", "dst-bucket"} {
+		if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/"+bucket, "", nil); status != http.StatusOK {
+			t.Fatalf("CreateBucket %s status = %d", bucket, status)
+		}
+	}
+	if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/src-bucket/a%20b.txt", "body", nil); status != http.StatusOK {
+		t.Fatalf("PutObject status = %d", status)
+	}
+	headers := map[string]string{"x-amz-copy-source": "src-bucket/a%20b.txt"}
+	status, body, _ := request(t, client, http.MethodPut, srv.URL+"/dst-bucket/copied.txt", "", headers)
+	if status != http.StatusOK || !strings.Contains(body, "<CopyObjectResult>") {
+		t.Fatalf("CopyObject = %d %s", status, body)
+	}
+	status, got, _ := request(t, client, http.MethodGet, srv.URL+"/dst-bucket/copied.txt", "", nil)
+	if status != http.StatusOK || got != "body" {
+		t.Fatalf("copied object = %d %q", status, got)
+	}
+}
+
 func TestOperationalEndpoints(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()
