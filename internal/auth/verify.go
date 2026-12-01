@@ -254,6 +254,7 @@ func (v *Verifier) verifyPresigned(r *http.Request, p *presignedParts) (Result, 
 	clone := r.Clone(r.Context())
 	clone.Header = make(http.Header)
 	clone.Host = r.Host
+	clone.ContentLength = contentLengthForSigning(r, p.SignedHeader)
 	for _, name := range strings.Split(p.SignedHeader, ";") {
 		name = strings.ToLower(strings.TrimSpace(name))
 		if name == "" || name == "host" {
@@ -290,6 +291,20 @@ func (v *Verifier) verifyPresigned(r *http.Request, p *presignedParts) (Result, 
 		Principal: Principal{AccessKey: id.AccessKey, AllowedBuckets: id.AllowedBuckets},
 		Body:      r.Body,
 	}, nil
+}
+
+// contentLengthForSigning exposes Request.ContentLength to the AWS Go signer
+// only when the client actually signed that header. The signer always derives
+// content-length from the request field and ignores the header map; boto3 and
+// the AWS CLI omit content-length from SignedHeaders, while older SDKs include
+// it. Missing this distinction makes every signed body upload fail.
+func contentLengthForSigning(r *http.Request, signedHeaders string) int64 {
+	for _, name := range strings.Split(signedHeaders, ";") {
+		if strings.EqualFold(strings.TrimSpace(name), "content-length") {
+			return r.ContentLength
+		}
+	}
+	return 0
 }
 
 type authParts struct {
@@ -336,6 +351,7 @@ func (v *Verifier) expectedSignature(r *http.Request, id config.IdentityConfig, 
 	clone := r.Clone(r.Context())
 	clone.Header = make(http.Header)
 	clone.Host = r.Host
+	clone.ContentLength = contentLengthForSigning(r, p.SignedHeaderList)
 	for _, name := range strings.Split(p.SignedHeaderList, ";") {
 		name = strings.ToLower(strings.TrimSpace(name))
 		if name == "" || name == "host" {

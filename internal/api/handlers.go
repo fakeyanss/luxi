@@ -400,9 +400,10 @@ func (h *Handler) copyObject(w http.ResponseWriter, r *http.Request, state *requ
 
 func parseCopySource(raw string) (string, string, *domain.S3Error) {
 	decoded, err := url.PathUnescape(raw)
-	if err != nil || !strings.HasPrefix(decoded, "/") {
-		return "", "", domain.InvalidArgument("x-amz-copy-source must be an absolute path")
+	if err != nil {
+		return "", "", domain.InvalidArgument("x-amz-copy-source is not URL-encoded correctly")
 	}
+	// AWS SDKs differ: boto3 sends "bucket/key", others send "/bucket/key".
 	parts := strings.SplitN(strings.TrimPrefix(decoded, "/"), "/", 2)
 	if len(parts) != 2 || parts[1] == "" {
 		return "", "", domain.InvalidArgument("x-amz-copy-source must include a bucket and key")
