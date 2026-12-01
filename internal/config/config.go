@@ -85,7 +85,7 @@ type MountConfig struct {
 // BackendsConfig holds backend-specific credentials and settings.
 type BackendsConfig struct {
 	Local  *LocalBackend  `yaml:"local,omitempty"`
-	NFS    *LocalBackend  `yaml:"nfs,omitempty"`
+	NFS    *NFSBackend    `yaml:"nfs,omitempty"`
 	S3     *S3Backend     `yaml:"s3,omitempty"`
 	WebDAV *WebDAVBackend `yaml:"webdav,omitempty"`
 }
@@ -94,6 +94,49 @@ type BackendsConfig struct {
 // Root; mounts supply their own Target path.
 type LocalBackend struct {
 	Root string `yaml:"root"`
+}
+
+// NFSBackend configures the NFS variant of the filesystem backend. The data
+// layout is identical to local; these knobs cover NFS-specific behaviour.
+// Root is optional: dynamic buckets use dynamic.root and mounts use the
+// parent of their target directory.
+type NFSBackend struct {
+	Root        string `yaml:"root,omitempty"`
+	Retries     *int   `yaml:"retries,omitempty"`
+	RetryDelay  string `yaml:"retry_delay,omitempty"`
+	VerifyMount bool   `yaml:"verify_mount"`
+}
+
+// NFSOptions is the normalized, validated NFS backend configuration.
+type NFSOptions struct {
+	Retries     int
+	RetryDelay  time.Duration
+	VerifyMount bool
+}
+
+// ParseNFS normalizes backends.nfs with defaults. A nil section is valid and
+// yields the defaults, so existing configs using backend nfs keep working.
+func (n *NFSBackend) ParseNFS() (NFSOptions, error) {
+	opts := NFSOptions{Retries: 2, RetryDelay: 100 * time.Millisecond}
+	if n == nil {
+		return opts, nil
+	}
+	if n.Retries != nil {
+		if *n.Retries < 0 {
+			return NFSOptions{}, errors.New("backends.nfs.retries must be non-negative")
+		}
+		opts.Retries = *n.Retries
+	}
+	delay, err := parseDuration(n.RetryDelay, 100*time.Millisecond)
+	if err != nil {
+		return NFSOptions{}, fmt.Errorf("backends.nfs.retry_delay: %w", err)
+	}
+	if delay < 0 {
+		return NFSOptions{}, errors.New("backends.nfs.retry_delay must be non-negative")
+	}
+	opts.RetryDelay = delay
+	opts.VerifyMount = n.VerifyMount
+	return opts, nil
 }
 
 // S3Backend is reserved for the S3 proxy backend (M3).
@@ -218,6 +261,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.SkipAuth {
 		log.Warn().Msg("server.skip_auth is enabled: signature verification is disabled")
+	}
+	if _, err := c.Backends.NFS.ParseNFS(); err != nil {
+		return err
 	}
 
 	if len(c.Identities) == 0 {

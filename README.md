@@ -36,7 +36,8 @@
 **存储后端**
 
 - 静态 mount 优先 + 单后端动态区兜底；只读 mount 返回 `403 AccessDenied`
-- local / NFS：原生目录结构，元数据集中放在 bucket 根下的 `.luxi_meta` 镜像树
+- local：原生目录结构，元数据集中放在 bucket 根下的 `.luxi_meta` 镜像树
+- NFS：复用文件系统布局，额外提供启动挂载校验、瞬时错误（ESTALE / EIO / 超时）有界重试
 - S3 兼容后端：AWS SDK v2 重签、流式读写、元数据保留、multipart 全覆盖
 - WebDAV：MKCOL / PROPFIND / GET / HEAD / PUT / DELETE；不支持的能力由 capability 返回 `501`
 
@@ -58,7 +59,8 @@ flowchart TB
     A --> U["auth<br/>SigV4(header / presigned) · aws-chunked<br/>身份与 bucket 白名单"]
     U --> N["namespace<br/>bucket 到 backend/target 解析"]
     N --> K["contracts.StorageBackend<br/>能力位 capability"]
-    K --> L["local / NFS<br/>原生目录 + .luxi_meta"]
+    K --> L["local<br/>原生目录 + .luxi_meta"]
+    K --> F["nfs<br/>FS 布局 + 挂载校验 + 重试"]
     K --> S["S3 兼容存储<br/>SDK 重签"]
     K --> W["WebDAV<br/>MKCOL / PROPFIND / PUT"]
 ```
@@ -109,6 +111,22 @@ identities:
 
 配置文件可用 `-c <path>` 指定，也可用 `LUXI_CONFIG` 环境变量指定；`-c embedded` 使用二进制内置配置。world-readable 的配置和 `skip_auth: true` 会在启动时打 WARN。动态区默认不允许删桶，需要时设置 `dynamic.allow_delete_bucket: true`。
 
+使用 NFS 挂载作为后端时，可开启启动校验，避免误把本地目录当成 NFS：
+
+```yaml
+dynamic:
+  enabled: true
+  backend: nfs
+  root: /mnt/nas/luxi-buckets
+backends:
+  nfs:
+    retries: 2
+    retry_delay: "100ms"
+    verify_mount: true
+```
+
+`verify_mount: true` 会读取 `/proc/mounts`（macOS 用 `mount` 命令）确认根目录位于 NFS 挂载内；`retries` 只对可安全重放的读操作和幂等写操作生效，带 body 的上传与非幂等操作不重试。
+
 运维接口：`/healthz`、`/version`、`/metrics` 默认可用；`pprof_enabled: true` 时暴露 `/debug/pprof/`；发送 `SIGHUP` 触发配置重载。
 
 ## 4. 开发
@@ -122,7 +140,8 @@ internal/
   api/                  S3 协议层：路由、XML、错误码、响应头
   app/                  装配与生命周期、配置重载
   auth/                 SigV4 校验、身份、流式 chunk 验签
-  backend/local/        本地文件系统后端（NFS 复用此实现）
+  backend/local/        本地文件系统后端
+  backend/nfs/          NFS 后端（文件系统布局 + 挂载校验 + 瞬时错误重试）
   backend/s3proxy/      S3 兼容后端代理（上游重签）
   backend/webdav/       WebDAV 后端
   config/               配置解析与校验
@@ -131,7 +150,7 @@ internal/
   namespace/            bucket -> backend/target 解析
   observability/        访问日志、metrics
 pkg/                    可复用工具
-scripts/e2e.sh          本地端到端脚本
+scripts/e2e.sh          端到端脚本（LUXI_E2E_BACKEND=nfs 切到 NFS 后端）
 ```
 
 常用命令：
@@ -141,10 +160,11 @@ make build   # 构建 ./target/luxi
 make test    # go test ./...
 make vet     # go vet ./...
 make run     # 用默认配置启动
-make e2e     # 拉起真实进程并跑端到端检查
+make e2e     # 拉起真实进程并跑端到端检查（local 后端）
+make e2e-nfs # 同上，但使用 nfs 后端
 ```
 
-`make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。SigV4 的兼容性由单元测试用 AWS SDK 签名请求验证，包括 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 分片验签。
+`make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。`make e2e-nfs` 用同一套检查验证 NFS 后端（测试环境没有真实 NFS 服务，因此 `verify_mount: false`，目录由临时目录充当）。SigV4 的兼容性由单元测试用 AWS SDK 签名请求验证，包括 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 分片验签。
 
 ### 已知边界
 
@@ -153,7 +173,7 @@ make e2e     # 拉起真实进程并跑端到端检查
 - 本地后端禁止跟随指向 bucket root 之外的符号链接；列举时跳过所有符号链接。
 - 动态区只归属一个 backend；静态 mount 优先，创建同名 bucket 返回 `BucketAlreadyExists`。
 - `.luxi_meta` 是可整体删除的元数据镜像；删掉后数据仍可读，ETag 会按 size 变化按需重算。
-- NFS 复用 local 后端；一致性、`rename` 原子性和锁语义取决于服务端。
+- NFS 复用文件系统数据布局；一致性、`rename` 原子性和锁语义取决于服务端。重试只覆盖可重放的操作，不修复服务端数据损坏；`verify_mount` 默认为关闭。
 - S3 代理后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。对非 `io.Seeker` 输入，PutObject / UploadPart 返回的大小为 0，Head / Get / List 返回准确大小。
 - WebDAV 后端不支持 Range、条件头、CopyObject、multipart 和 delimiter 列举，能力位会如实返回 `501`。
 - AWS CLI、rclone 与 5GB 大文件场景尚未实跑；外部 minio / WebDAV 服务未做联调，S3 / WebDAV 后端通过包内 `httptest` 集成测试覆盖。

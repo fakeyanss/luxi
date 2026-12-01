@@ -24,7 +24,10 @@ run: set-env
 e2e: build
 	bash $(CURDIR)/scripts/e2e.sh
 
+e2e-nfs: build
+	LUXI_E2E_BACKEND=nfs bash $(CURDIR)/scripts/e2e.sh
+
 clean:
 	rm -rf $(CURDIR)/target
 
-.PHONY: all set-env test vet build run e2e clean
+.PHONY: all set-env test vet build run e2e e2e-nfs clean

@@ -8,6 +8,7 @@ import (
 	"github.com/fakeyanss/luxi/internal/api"
 	"github.com/fakeyanss/luxi/internal/auth"
 	"github.com/fakeyanss/luxi/internal/backend/local"
+	"github.com/fakeyanss/luxi/internal/backend/nfs"
 	"github.com/fakeyanss/luxi/internal/backend/s3proxy"
 	"github.com/fakeyanss/luxi/internal/backend/webdav"
 	"github.com/fakeyanss/luxi/internal/config"
@@ -95,12 +96,23 @@ func buildResolver(cfg *config.Config) (*namespace.Resolver, error) {
 
 func buildDynamicBackend(cfg *config.Config) (contracts.StorageBackend, error) {
 	switch cfg.Dynamic.Backend {
-	case "local", "nfs":
+	case "local":
 		b, err := local.New(cfg.Dynamic.Root)
 		if err != nil {
 			return nil, err
 		}
 		log.Info().Str("root", b.Root()).Msg("filesystem dynamic root ready")
+		return b, nil
+	case "nfs":
+		opts, err := cfg.Backends.NFS.ParseNFS()
+		if err != nil {
+			return nil, err
+		}
+		b, err := nfs.New(cfg.Dynamic.Root, opts)
+		if err != nil {
+			return nil, err
+		}
+		log.Info().Str("root", b.Root()).Int("retries", opts.Retries).Msg("NFS dynamic root ready")
 		return b, nil
 	case "s3":
 		return s3proxy.New(*cfg.Backends.S3)
@@ -114,12 +126,26 @@ func buildDynamicBackend(cfg *config.Config) (contracts.StorageBackend, error) {
 
 func buildMountBackend(cfg *config.Config, m config.MountConfig) (contracts.StorageBackend, string, string, error) {
 	switch m.Backend {
-	case "local", "nfs":
+	case "local":
 		abs, err := filepath.Abs(m.Target)
 		if err != nil {
 			return nil, "", "", err
 		}
 		b, err := local.New(filepath.Dir(abs))
+		if err != nil {
+			return nil, "", "", err
+		}
+		return b, filepath.Base(abs), abs, nil
+	case "nfs":
+		abs, err := filepath.Abs(m.Target)
+		if err != nil {
+			return nil, "", "", err
+		}
+		opts, err := cfg.Backends.NFS.ParseNFS()
+		if err != nil {
+			return nil, "", "", err
+		}
+		b, err := nfs.New(filepath.Dir(abs), opts)
 		if err != nil {
 			return nil, "", "", err
 		}

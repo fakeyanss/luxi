@@ -29,6 +29,11 @@ mounts: []
 backends:
   local:
     root: "./data/luxi-buckets"
+  nfs:
+    root: "./data/luxi-buckets"
+    retries: 2
+    retry_delay: "100ms"
+    verify_mount: false
   s3:
     endpoint: ""
     region: "us-east-1"

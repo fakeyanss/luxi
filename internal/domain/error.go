@@ -15,6 +15,10 @@ type S3Error struct {
 	Status    int
 	Resource  string
 	RequestID string
+
+	// Cause keeps the original backend error for internal classification
+	// (for example NFS stale-handle retries). It is never serialized.
+	Cause error
 }
 
 func (e *S3Error) Error() string {
@@ -22,6 +26,15 @@ func (e *S3Error) Error() string {
 		return ""
 	}
 	return e.Code + ": " + e.Message
+}
+
+// Unwrap exposes the backend cause to errors.Is/errors.As inside the gateway.
+// The API layer only renders Code and Message, so no detail leaks to clients.
+func (e *S3Error) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
 }
 
 // NewS3Error builds an S3 error with an explicit HTTP status.
@@ -87,10 +100,16 @@ func MapError(err error) *S3Error {
 		return s3err
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return NoSuchKey("")
+		serr := NoSuchKey("")
+		serr.Cause = err
+		return serr
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return AccessDenied("access to the requested resource is denied")
+		serr := AccessDenied("access to the requested resource is denied")
+		serr.Cause = err
+		return serr
 	}
-	return InternalError("we encountered an internal error, please try again")
+	serr := InternalError("we encountered an internal error, please try again")
+	serr.Cause = err
+	return serr
 }

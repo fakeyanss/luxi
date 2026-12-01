@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDefaultConfigValidates(t *testing.T) {
@@ -64,6 +65,58 @@ func TestValidateBackendReferences(t *testing.T) {
 		cfg.Mounts = []MountConfig{{Name: "upstream", Backend: "ftp", Target: "/data", Mode: "ro"}}
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "unknown backend") {
 			t.Fatalf("expected unknown backend error, got %v", err)
+		}
+	})
+}
+
+func TestNFSBackendConfig(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		cfg := Default()
+		opts, err := cfg.Backends.NFS.ParseNFS()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.Retries != 2 || opts.RetryDelay != 100*time.Millisecond || opts.VerifyMount {
+			t.Fatalf("unexpected NFS defaults: %+v", opts)
+		}
+	})
+
+	t.Run("custom values", func(t *testing.T) {
+		retries := 5
+		cfg := Default()
+		cfg.Backends.NFS = &NFSBackend{Retries: &retries, RetryDelay: "250ms", VerifyMount: true}
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		opts, err := cfg.Backends.NFS.ParseNFS()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.Retries != 5 || opts.RetryDelay != 250*time.Millisecond || !opts.VerifyMount {
+			t.Fatalf("unexpected NFS options: %+v", opts)
+		}
+	})
+
+	t.Run("invalid values", func(t *testing.T) {
+		negative := -1
+		cfg := Default()
+		cfg.Backends.NFS = &NFSBackend{Retries: &negative}
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("expected negative retries to fail validation")
+		}
+		cfg = Default()
+		cfg.Backends.NFS = &NFSBackend{RetryDelay: "not-a-duration"}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "retry_delay") {
+			t.Fatalf("expected retry_delay error, got %v", err)
+		}
+	})
+
+	t.Run("nfs mounts and dynamic roots are accepted", func(t *testing.T) {
+		cfg := Default()
+		cfg.Dynamic.Backend = "nfs"
+		cfg.Mounts = []MountConfig{{Name: "legacy", Backend: "nfs", Target: t.TempDir() + "/legacy", Mode: "ro"}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

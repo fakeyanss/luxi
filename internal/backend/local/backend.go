@@ -410,7 +410,29 @@ func (b *Backend) DeleteObject(_ context.Context, bucket, key string) error {
 	if err := deleteMeta(metaRoot, rel); err != nil {
 		return domain.MapError(err)
 	}
+	// Object keys are flat: once the last object under a prefix is gone, the
+	// helper directories are no longer visible to clients and must not make
+	// DeleteBucket report BucketNotEmpty.
+	b.pruneEmptyParents(bucket, full)
 	return nil
+}
+
+// pruneEmptyParents removes empty directories left behind by a deleted key.
+// It stops at the bucket root and never touches the metadata mirror.
+func (b *Backend) pruneEmptyParents(bucket, deleted string) {
+	root, serr := b.bucketPath(bucket, false)
+	if serr != nil {
+		return
+	}
+	for dir := filepath.Dir(deleted); dir != root && strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 0 {
+			return
+		}
+		if err := os.Remove(dir); err != nil {
+			return
+		}
+	}
 }
 
 // CopyObject streams the source object into the destination through PutObject.
