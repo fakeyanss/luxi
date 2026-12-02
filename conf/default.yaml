@@ -26,6 +26,29 @@ dynamic:
 
 mounts: []
 
+# Named native object-store providers. Each one speaks its own protocol via
+# its official Go SDK; luxi still exposes S3 to clients. Reference a provider
+# from dynamic.provider or mounts[].provider instead of backend.
+#
+# providers:
+#   aliyun:
+#     type: oss
+#     region: "cn-hangzhou"
+#     endpoint: "https://oss-cn-hangzhou.aliyuncs.com"
+#     access_key: "${ALIYUN_ACCESS_KEY}"
+#     secret_key: "${ALIYUN_SECRET_KEY}"
+#   gcp:
+#     type: gcs
+#     project_id: "${GCP_PROJECT_ID}"
+#     credentials_file: "/etc/luxi/gcp.json"
+#   azure:
+#     type: azure
+#     account_name: "${AZURE_ACCOUNT_NAME}"
+#     account_key: "${AZURE_ACCOUNT_KEY}"
+#
+# Supported types: oss, cos, tos, bos, gcs, azure, minio, ceph.
+providers: {}
+
 backends:
   local:
     root: "./data/luxi-buckets"

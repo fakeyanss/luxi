@@ -339,7 +339,8 @@ func (h *Handler) headObject(w http.ResponseWriter, r *http.Request, state *requ
 
 func (h *Handler) putObject(w http.ResponseWriter, r *http.Request, state *requestState, target namespace.Target, bucket, key string) *domain.S3Error {
 	opts := putOptionsFromHeaders(r.Header)
-	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize)
+	opts.ContentLength = requestContentLength(r)
+	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize, opts.ContentLength)
 	info, err := target.Backend.PutObject(r.Context(), bucket, key, body, opts)
 	if err != nil {
 		return domain.MapError(err)
@@ -448,7 +449,7 @@ func (h *Handler) uploadPart(w http.ResponseWriter, r *http.Request, state *requ
 	if err != nil || n < 1 || n > 10000 {
 		return domain.InvalidArgument("partNumber must be an integer between 1 and 10000")
 	}
-	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize)
+	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize, requestContentLength(r))
 	part, err := target.Backend.UploadPart(r.Context(), bucket, key, uploadID, n, body)
 	if err != nil {
 		return domain.MapError(err)
@@ -727,6 +728,20 @@ func rangeLength(contentRange string) int64 {
 func decodeXML(body io.Reader, target any) error {
 	dec := xml.NewDecoder(body)
 	return dec.Decode(target)
+}
+
+// requestContentLength returns the decoded payload length. AWS SDK clients
+// using aws-chunked set x-amz-decoded-content-length because the HTTP
+// Content-Length describes the signed chunk envelope, not the object data.
+func requestContentLength(r *http.Request) int64 {
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Encoding")), "aws-chunked") {
+		raw := r.Header.Get("X-Amz-Decoded-Content-Length")
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
+			return n
+		}
+		return -1
+	}
+	return r.ContentLength
 }
 
 func putOptionsFromHeaders(header http.Header) contracts.PutObjectOptions {

@@ -97,11 +97,15 @@ type GetObjectResult struct {
 }
 
 // PutObjectOptions carries request headers worth persisting.
+// ContentLength is the decoded payload length when the client supplied one;
+// zero means the length is unknown and the backend must use chunked transfer
+// or another streaming-safe strategy. It is never the aws-chunked wire length.
 type PutObjectOptions struct {
-	ContentType  string
-	ContentMD5   string
-	UserMeta     map[string]string
-	StorageClass string
+	ContentType   string
+	ContentMD5    string
+	UserMeta      map[string]string
+	StorageClass  string
+	ContentLength int64
 }
 
 // CopyObjectOptions carries the copy-source conditions and metadata

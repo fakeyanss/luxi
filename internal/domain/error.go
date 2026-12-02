@@ -52,6 +52,10 @@ func NoSuchKey(key string) *S3Error {
 	return NewS3Error("NoSuchKey", "The specified key does not exist: "+key, http.StatusNotFound)
 }
 
+func NoSuchUpload(uploadID string) *S3Error {
+	return NewS3Error("NoSuchUpload", "The specified multipart upload does not exist: "+uploadID, http.StatusNotFound)
+}
+
 func BucketAlreadyExists(bucket string) *S3Error {
 	return NewS3Error("BucketAlreadyExists", "The requested bucket name is not available: "+bucket, http.StatusConflict)
 }
