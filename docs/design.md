@@ -1,12 +1,16 @@
 # luxi 总体设计大纲 v0.1
 
-> 状态：草案，待评审。本文只定 "结构、边界、取舍"，不写具体实现细节。
+> 状态：v0.1 草案已落地并冻结为设计基线；实现相对本草案的修订、以及"待定问题"的拍板结论，见第 11 节。本文只定 "结构、边界、取舍"，不写具体实现细节。
+>
+> 阅读顺序：第 1~10 节是原始方案基线，第 11 节是当前实现的权威补充说明；两者冲突处以第 11 节为准。
 
 ## 1. 定位
 
-luxi 是一个**无状态 S3 网关**：对外提供 AWS S3 协议，内部把 bucket 按配置路由到本地文件系统 / S3 兼容对象存储 / NFS / WebDAV 等后端，并以各后端自己的凭证重签访问。
+luxi 是一个**无状态 S3 网关**：对外提供 AWS S3 协议，内部把 bucket 按配置路由到本地文件系统 / 对象存储 / NFS / WebDAV 等后端，并以各后端自己的凭证重签访问。
 
 一句话边界：**luxi 不持有元数据。关掉 luxi，后端数据仍是原生状态，可被其他工具直接读取。**
+
+> 实现修订（v0.2）：对象存储后端不再统一抽象成 "S3 兼容入口"，而是按厂商使用各自的原生协议 + 官方 Go SDK；对外协议仍是 S3。详见 11.2。
 
 ### 非目标（明确不做，避免滑向 "存储系统本体"）
 
@@ -45,6 +49,8 @@ luxi 是一个**无状态 S3 网关**：对外提供 AWS S3 协议，内部把 b
 ```
 
 要点：**协议层不认得后端，后端不认得 HTTP**。中间由 `ns` 把 `(bucket, key)` 翻译成 `(backend, target)`。
+
+> 上图是 v0.1 的最小后端集。落地后 backend 层扩展为 `local / nfs / 通用 s3 / webdav / 具名原生 provider（8 类）`，并新增 `providers` 注册表与 `native` 共享适配层；修订后的架构图见 11.2。
 
 ### 2.2 两段信任链
 
@@ -183,7 +189,7 @@ type StorageBackend interface {
 | 后端        | 映射                           | 主要难点                                                 |
 | --------- | ---------------------------- | ---------------------------------------------------- |
 | local（fs） | key → 目录 / 文件                | 原子写（临时文件 + rename）、ETag / 元数据落点、符号链接、文件系统非法字符        |
-| nfs       | 复用 fs 实现                     | 一致性语义更弱、`rename` 原子性依赖服务端、延迟高、可能锁文件不可靠               |
+| nfs       | 文件系统布局 + 挂载校验 + 有界瞬时错误重试（v0.2 改为一等后端，见 11.4） | 一致性语义更弱、`rename` 原子性依赖服务端、延迟高、可能锁文件不可靠；重试只覆盖可重放操作，不修复服务端数据损坏 |
 | s3        | bucket/key 直通 + prefix       | 重签（见 4.2）、region/LocationConstraint、流式透传不落内存、错误码二次映射 |
 | webdav    | bucket → collection，key → 资源 | 普遍无 Range、无 ETag 一致性、MKCOL 幂等、目录列举成本高                |
 
@@ -302,7 +308,10 @@ identities: [ { access_key, secret_key, allowed_buckets } ]
 dynamic:  { enabled: true, backend: local, root: /data/luxi-buckets, allow_delete_bucket: false }
 mounts:   [ { name, backend, target, mode: ro|rw } ]
 backends: { local: {...}, s3: {...}, webdav: {...}, nfs: {...} }
+providers: { <name>: { type, endpoint, region, access_key, secret_key, ... } }   # v0.2 新增
 ```
+
+> v0.2 新增 `providers` 具名注册表，`dynamic.provider` / `mounts[].provider` 按名字引用；`backend` 与 `provider` 互斥，逐类型凭证校验见 11.3。
 
 
 
@@ -322,6 +331,9 @@ backends: { local: {...}, s3: {...}, webdav: {...}, nfs: {...} }
 | M2 | presigned、批量删、ListObjectsV1、CopyObject | 浏览器直传走 presign 可用；`mc` 可用 |
 | M3 | webdav / nfs / s3 代理 | 三种后端各自 e2e 脚本通过 |
 | M4 | 可观测与运维化 | 指标可采集、配置可 reload |
+| 后续 | NFS 一等后端；8 类具名原生 provider；纯 Go 测试栈 | `make e2e-nfs` / `make e2e-providers` / `make compat` 通过 |
+
+> M0~M4 与后续项均已落地，里程碑状态与验收命令见 11.7。
 
 测试策略：
 
@@ -329,9 +341,9 @@ backends: { local: {...}, s3: {...}, webdav: {...}, nfs: {...} }
 
 * 单元：SigV4 官方测试向量、key↔path 互转性质测试、错误码映射表
 
-* e2e：docker minio + 本地 fs，`scripts/e2e.sh` 可重复运行
+* e2e：`scripts/e2e.sh` 拉起真实进程，覆盖 local 与 nfs 两种后端，可重复运行
 
-* 兼容性：接入 `ceph/s3-tests` 的一个子集（先跑 basic /list/multipart 三类）
+* 兼容性：~~接入 `ceph/s3-tests` 的一个子集~~ → **已改为纯 Go**：AWS SDK Go v2 `s3.Client` 黑盒打真实 luxi HTTP 服务，见 11.6
 
 ## 9. 风险清单
 
@@ -357,6 +369,144 @@ backends: { local: {...}, s3: {...}, webdav: {...}, nfs: {...} }
 
 2. ~~M1 是否直接支持 multipart~~ → **已定：M1 直接支持**，见第 6、8 节。
 
-3. NFS 后端是复用 fs 实现（推荐，低风险）还是独立实现（可做更细的错误映射）。
+3. ~~NFS 后端是复用 fs 实现还是独立实现~~ → **已定：一等 NFS 后端**（复用数据布局，独立做挂载校验与错误重试），见 11.4。
 
 4. ~~是否为只读 mount 提供独立 capability 子集~~ → **已定：提供**，见 5.2。
+
+---
+
+## 11. 实现落地修订（v0.2，权威补充）
+
+> 本节记录从 v0.1 草案到当前实现的方向调整与拍板结论。第 1~10 节保留为原始设计基线；凡与本节冲突，以本节为准。本节不改动 2.2 的两段信任链、2.3 的无状态判据、第 4 节命名空间模型与 5.3.1 的元数据镜像规则——这些约束在落地时全部保留。
+
+### 11.1 两段方向调整
+
+1. **对外仍是 S3，对内走原生协议。** 曾考虑把各云厂商实现为 "S3 兼容 endpoint 预设"，该方案被否决：它把厂商差异压缩到一个 endpoint 字符串里，签名版本、用户元数据头、列举分页、错误码与 region 语义仍会退化成 S3 假设，遇到厂商特有能力只能降级。最终每家对象存储使用自己的原生协议 + 官方 Go SDK，由 luxi 完成 S3 ↔ 原生协议的双向翻译。
+2. **测试栈改为纯 Go。** 原计划的 Python / boto3 + `ceph/s3-tests` 子集已移除；现用 AWS SDK Go v2 的 `s3.Client` 作黑盒客户端，配合 `httptest` 做线协议断言。
+
+"无状态" 判据（2.3 节三条）未放宽，反而对原生 provider 更严格：连 multipart 状态都不落在 luxi 本地，而是藏在后端 bucket 内的暂存对象里（11.5）。
+
+### 11.2 后端清单与修订架构
+
+| 分类 | `type` / `backend` | 对内协议 / 实现 | 官方 Go SDK |
+| --- | --- | --- | --- |
+| 文件 | `local` | 原生目录树 + `.luxi_meta` 镜像 | 标准库 |
+| 文件 | `nfs` | 同 local 布局 + 挂载校验 + 有界重试 | 标准库 |
+| 文件 | `webdav` | MKCOL / PROPFIND / GET / HEAD / PUT / DELETE | `net/http` |
+| 通用 S3 | `backends.s3` | SigV4 重签代理（流式透传） | `aws-sdk-go-v2/service/s3` |
+| 具名 provider | `oss` | `OSS4-HMAC-SHA256` / `x-oss-*` | `alibabacloud-oss-go-sdk-v2` |
+| 具名 provider | `cos` | `q-sign-algorithm=sha1` / `x-cos-*` | `cos-go-sdk-v5` |
+| 具名 provider | `tos` | `TOS4-HMAC-SHA256` / `x-tos-*` | `ve-tos-golang-sdk/v2` |
+| 具名 provider | `bos` | `bce-auth-v1` / `x-bce-*` | `bce-sdk-go` |
+| 具名 provider | `gcs` | GCS JSON API（`/b/<bucket>/o`） | `cloud.google.com/go/storage` |
+| 具名 provider | `azure` | Azure Blob REST / `SharedKey` / `x-ms-*` | `sdk/storage/azblob` |
+| 具名 provider | `minio` | `AWS4-HMAC-SHA256` | `minio-go/v7` |
+| 具名 provider | `ceph` | path-style S3（Ceph RGW 对象层） | `aws-sdk-go-v2/service/s3` |
+
+> **诚实的例外**：MinIO 与 Ceph RGW 的对象层原生协议本身就是 S3，因此这两类仍走 SigV4，而不是伪装成别的协议。RADOS 是 Ceph 集群内部协议，不是对象存储 API，不作为网关后端协议。除此之外的 6 类 provider 请求都不携带 `x-amz-*` 头，已由线协议测试断言。
+
+修订后的分层（v0.1 图的后端层展开）：
+
+```mermaid
+flowchart TB
+    C["S3 客户端"] --> A["api 协议层<br/>路由 · XML · 错误码 · req-id · 访问日志"]
+    A --> U["auth<br/>SigV4(header / presigned) · aws-chunked"]
+    U --> N["namespace<br/>mount 优先 + 单后端动态区"]
+    N --> K["contracts.StorageBackend<br/>capability 能力协商"]
+    K --> P["providers 注册表 → native 适配层<br/>能力补齐 · 错误归一化 · 无状态 multipart"]
+    P --> SDK["8 类官方 SDK 驱动<br/>OSS / COS / TOS / BOS / GCS / Azure / MinIO / Ceph"]
+    K --> L["local<br/>原生目录 + .luxi_meta"]
+    K --> F["nfs<br/>FS 布局 + 挂载校验 + 重试"]
+    K --> S["通用 S3 后端<br/>AWS SDK v2 重签"]
+    K --> W["WebDAV"]
+```
+
+`providers` 只做 `type → 官方 SDK 驱动` 的构造与配置归一化；`native` 把各家 SDK 收敛成同一份 `StorageBackend` 契约。协议层仍然不认得后端，后端仍然不认得 HTTP。
+
+### 11.3 配置修订
+
+在第 7 节的骨架上新增：
+
+```yaml
+providers:
+  aliyun:
+    type: oss
+    region: "cn-hangzhou"
+    endpoint: "https://oss-cn-hangzhou.aliyuncs.com"
+    access_key: "${ALIYUN_ACCESS_KEY}"
+    secret_key: "${ALIYUN_SECRET_KEY}"
+dynamic:
+  enabled: true
+  provider: aliyun          # 与 dynamic.backend 二选一
+mounts:
+  - name: archive
+    provider: gcp           # 与 mounts[].backend 二选一
+    target: my-gcs-bucket   # 上游真实 bucket 名，必须是合法 S3 bucket 名
+    mode: ro
+```
+
+约束（均在启动时 fail-fast，不带病运行）：
+
+* `backend` 与 `provider` **互斥**：同时声明或都不声明，启动失败。
+* 未知 `type`、未知 provider 引用、缺失必需凭证，启动失败。支持类型：`oss`、`cos`、`tos`、`bos`、`gcs`、`azure`、`minio`、`ceph`。
+* 逐类型凭证：`azure` 要 `account_name` + `account_key`；`gcs` 支持 `credentials_file` / `credentials_json`，都不填时走 ADC；其余要 `access_key` + `secret_key`；`oss` / `tos` 要 `region`，`tos` / `bos` / `minio` / `ceph` 要 `endpoint`。
+* `insecure: true` 允许自建 HTTP 端点；`anonymous: true` 用于本地无鉴权联调。凭证仍支持 `${ENV_VAR}` 占位。
+* 日志 / 指标里的后端名统一由 `BackendName()` 给出：普通后端是 `backend` 值，具名 provider 是 `provider:<name>`。
+* `SIGHUP` reload 会重建整张依赖图（含 provider 客户端），失败保留旧配置——M4 的原子替换语义对 provider 同样生效。
+
+### 11.4 待定问题 3 的结论：一等 NFS 后端
+
+v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` 内嵌 `*local.Backend`，数据布局、`.luxi_meta`、key 映射全部复用，避免两棵树漂移；但以下两点必须独立，故做成一等后端而非配置别名：
+
+* **挂载校验** `verify_mount`：读 Linux `/proc/mounts`，macOS/BSD 回退到 `mount` 输出，确认 root 确实落在 NFS 挂载内，避免误把本地目录当 NFS 用（默认关闭，测试环境可关）。
+* **瞬时错误有界重试**：`ESTALE`、`EIO`、`ETIMEDOUT`、`EINTR`、`EAGAIN`、`EHOSTDOWN`、`EHOSTUNREACH`、`ECONNRESET`、`ENOTCONN` 等按 `retries` + `retry_delay` 重放。
+
+重试边界（安全红线）：只覆盖可安全重放的读操作与幂等写操作（`ListBuckets` / `CreateBucket` / `HeadBucket` / `DeleteBucket` / `ListObjects` / `HeadObject` / `GetObject` / `DeleteObject` / `AbortMultipartUpload` / `ListParts` / `ListMultipartUploads`）；**带 body 的上传和非幂等操作一律不重试**（`PutObject`、`CopyObject`、`CreateMultipartUpload`、`UploadPart`、`CompleteMultipartUpload`），否则会重复写数据。重试不修复服务端数据损坏；一致性、`rename` 原子性和锁语义仍取决于 NFS 服务端。
+
+### 11.5 `native` 共享适配层与无状态 multipart
+
+`native.Driver` 是窄契约，共 11 个方法：`Name()` / `Capability()` 两个元信息，加 9 个数据面原语（`ListBuckets`、`CreateBucket`、`HeadBucket`、`DeleteBucket`、`ListObjects`、`HeadObject`、`GetObject`、`PutObject`、`DeleteObject`）。每个 provider 只负责把自己的 SDK 调用映射到这 9 个原语；`native.Backend` 负责把原语补成完整的 `contracts.StorageBackend`：
+
+* **能力补齐**：强制打开 `Copy`、`DeleteMulti`、`Multipart`（由普通对象操作仿真实现），关闭 `PresignProxy`。其余能力位由各驱动如实声明，不假装支持。
+* **错误归一化**：`MapStatus(err, status, code, op)` 把 `oss.ServiceError` / `cos.Error` / `tos.TosServerError` / `bce.BceServiceError` / `googleapi.Error` / `azcore.ResponseError` / `minio.ErrorResponse` / smithy 错误统一映射到 5.4 的 `S3Error` 表，不向客户端泄露后端细节。
+* **条件判定**：`CheckConditions` 统一处理 `If-Match` / `If-None-Match` 等条件头。
+
+**无状态 multipart 仿真**（对 2.3 判据 1、3 的关键兑现）：
+
+* uploadID 是 32 位随机 hex，自带状态；分片写进后端 bucket 内的 `.luxi-mpu/<uploadID>/<8 位 partNumber>`，发起信息写成同前缀下的 `_meta` 隐藏对象。
+* `ListObjects` 过滤 `.luxi-mpu/` 前缀的对象与 CommonPrefixes，客户端看不到暂存数据。
+* `CompleteMultipartUpload` 用 `io.MultiReader` 按 part 序号拼接分片写出目标对象，然后尽力清理暂存对象；`Abort` 删除整个前缀。
+* luxi 不落任何本地元数据，任意实例都能续传另一个实例发起的上传；进程随时被 kill 不产生语义差异。
+
+**代价（必须如实记录）**：Complete 会把分片读回网关再写出，没有服务端 copy 能力，IO 放大且列举要扫描暂存前缀；超大对象建议直接使用厂商 SDK 的分片上传。`CopyObject` 同样是 Get+Put 流式实现，源条件由元数据判定，不是服务端原子 copy。
+
+### 11.6 测试栈与验收修订
+
+纯 Go，全部命令不依赖 Python / boto3 / 虚拟环境：
+
+| 命令 | 覆盖 |
+| --- | --- |
+| `go test ./...` / `go test -race ./...` | 全部单元与集成测试，含竞态 |
+| `make compat` | AWS SDK Go v2 `s3.Client` 黑盒打 `httptest` 上的真实 luxi handler：桶/对象生命周期、用户元数据、Range、条件头、V1+V2 列举、CopyObject、DeleteObjects、multipart 全流程、presigned PUT/GET |
+| `make e2e` / `make e2e-nfs` | 拉起真实进程，curl 覆盖 healthz、metrics、建桶、列举、Put/Get/Range、CopyObject、Multipart、删对象、删桶 |
+| `make e2e-backends` | 通用 S3 代理 / WebDAV 后端集成测试 |
+| `make e2e-providers` | 8 类 provider 构造器 + `httptest` 线协议断言（OSS/COS/TOS/BOS/Azure/GCS/MinIO 的签名头与请求路径，并确认非 S3 provider 不带 `x-amz-*`）+ `native` 内存驱动单测 + 配置/装配测试 |
+
+单元测试另覆盖 SigV4 官方向量、URI 编码与 query 排序、签名篡改拒绝、`aws-chunked` 验签、key↔path 互转、错误码映射、multipart staging 隐藏。
+
+**仍未覆盖**（诚实边界）：各云厂商真实账号 / 私有端点未联调；5GB 大文件未实跑；本机未安装 AWS CLI / mc / rclone，未直接实跑这三类客户端；virtual-host-style 寻址、多段 Range 未实现。详见 README "已知边界"。
+
+### 11.7 里程碑状态
+
+| 里程碑 | 状态 | 主要验收 |
+| --- | --- | --- |
+| M0 | 已完成 | `go build ./...`；README 与实现一致 |
+| M1 | 已完成 | local 后端桶/对象闭环、multipart、header SigV4 |
+| M2 | 已完成 | presigned、DeleteObjects、ListObjectsV1、CopyObject |
+| M3 | 已完成 | WebDAV / 通用 S3 代理；NFS 另以一等后端补齐 |
+| M4 | 已完成 | `/metrics`、`/debug/pprof/`、`SIGHUP` 原子 reload |
+| 后续 | 已完成 | NFS 一等后端、8 类具名原生 provider、纯 Go 测试栈 |
+
+### 11.8 仍待办
+
+不改动第 1 节 "非目标" 清单；以下为工程层面的后续项，不是新功能承诺：接入 CI 跑 `make all` + `make compat` + `make e2e-*`；在具备凭证的环境做各厂商真实联调与 5GB 大文件实测；补装 AWS CLI / mc / rclone 做第三方客户端实测；按需评估 virtual-host-style 与多段 Range。
