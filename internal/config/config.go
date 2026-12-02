@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,12 +29,13 @@ var placeholderRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-
 
 // Config is the root configuration object.
 type Config struct {
-	Server     ServerConfig     `yaml:"server"`
-	Log        LogConfig        `yaml:"log"`
-	Identities []IdentityConfig `yaml:"identities"`
-	Dynamic    DynamicConfig    `yaml:"dynamic"`
-	Mounts     []MountConfig    `yaml:"mounts"`
-	Backends   BackendsConfig   `yaml:"backends"`
+	Server     ServerConfig            `yaml:"server"`
+	Log        LogConfig               `yaml:"log"`
+	Identities []IdentityConfig        `yaml:"identities"`
+	Dynamic    DynamicConfig           `yaml:"dynamic"`
+	Mounts     []MountConfig           `yaml:"mounts"`
+	Backends   BackendsConfig          `yaml:"backends"`
+	Providers  map[string]ProviderSpec `yaml:"providers,omitempty"`
 }
 
 // ServerConfig controls the HTTP listener and request limits.
@@ -67,25 +69,119 @@ type IdentityConfig struct {
 }
 
 // DynamicConfig describes the single backend that owns dynamic buckets.
+// Backend selects one of the built-in backends; Provider selects a named
+// native object-store provider. Exactly one of the two must be set.
 type DynamicConfig struct {
 	Enabled           bool   `yaml:"enabled"`
-	Backend           string `yaml:"backend"`
+	Backend           string `yaml:"backend,omitempty"`
+	Provider          string `yaml:"provider,omitempty"`
 	Root              string `yaml:"root"`
 	AllowDeleteBucket bool   `yaml:"allow_delete_bucket"`
 }
 
 // MountConfig statically maps a bucket name to a backend target.
 type MountConfig struct {
-	Name    string `yaml:"name"`
-	Backend string `yaml:"backend"`
-	Target  string `yaml:"target"`
-	Mode    string `yaml:"mode"`
+	Name     string `yaml:"name"`
+	Backend  string `yaml:"backend,omitempty"`
+	Provider string `yaml:"provider,omitempty"`
+	Target   string `yaml:"target"`
+	Mode     string `yaml:"mode"`
+}
+
+// ProviderSpec is a named native object-store provider. Type selects the
+// official Go SDK (oss, cos, tos, bos, gcs, azure, minio, ceph); all requests
+// to that provider use its native protocol, never an S3-compatible preset.
+type ProviderSpec struct {
+	Type            string `yaml:"type"`
+	Endpoint        string `yaml:"endpoint,omitempty"`
+	Region          string `yaml:"region,omitempty"`
+	AccessKey       string `yaml:"access_key,omitempty"`
+	SecretKey       string `yaml:"secret_key,omitempty"`
+	SecurityToken   string `yaml:"security_token,omitempty"`
+	AccountName     string `yaml:"account_name,omitempty"`
+	AccountKey      string `yaml:"account_key,omitempty"`
+	ProjectID       string `yaml:"project_id,omitempty"`
+	CredentialsFile string `yaml:"credentials_file,omitempty"`
+	CredentialsJSON string `yaml:"credentials_json,omitempty"`
+	Anonymous       bool   `yaml:"anonymous,omitempty"`
+	Insecure        bool   `yaml:"insecure,omitempty"`
+	ForcePathStyle  bool   `yaml:"force_path_style,omitempty"`
+
+	// HTTPClient is not read from YAML; it exists so in-process tests can point
+	// an SDK at an httptest server without changing production config shape.
+	HTTPClient *http.Client `yaml:"-"`
+}
+
+// SupportedProviderTypes lists the native protocols luxi can speak upstream.
+func SupportedProviderTypes() []string {
+	return []string{"oss", "cos", "tos", "bos", "gcs", "azure", "minio", "ceph"}
+}
+
+// BackendName returns a stable label for logs/metrics. A named provider is
+// rendered as "provider:<name>" so it can never be confused with a built-in
+// backend type.
+func (d DynamicConfig) BackendName() string {
+	if d.Provider != "" {
+		return "provider:" + d.Provider
+	}
+	return d.Backend
+}
+
+// BackendName mirrors DynamicConfig.BackendName for static mounts.
+func (m MountConfig) BackendName() string {
+	if m.Provider != "" {
+		return "provider:" + m.Provider
+	}
+	return m.Backend
+}
+
+func isSupportedProviderType(t string) bool {
+	for _, s := range SupportedProviderTypes() {
+		if s == t {
+			return true
+		}
+	}
+	return false
+}
+
+// validateProviderSpec enforces per-type credential requirements at startup.
+func validateProviderSpec(name string, p ProviderSpec) error {
+	if !isSupportedProviderType(p.Type) {
+		return fmt.Errorf("provider %q has unsupported type %q (supported: %s)", name, p.Type,
+			strings.Join(SupportedProviderTypes(), ", "))
+	}
+	switch p.Type {
+	case "azure":
+		if p.AccountName == "" || p.AccountKey == "" {
+			return fmt.Errorf("provider %q (azure) requires account_name and account_key", name)
+		}
+	case "gcs":
+		// Credentials come from a file, an inline JSON blob, or ADC. A project
+		// id is only required for bucket creation/listing.
+	default:
+		if p.AccessKey == "" || p.SecretKey == "" {
+			return fmt.Errorf("provider %q (%s) requires access_key and secret_key", name, p.Type)
+		}
+	}
+	switch p.Type {
+	case "oss", "tos", "bos", "minio", "ceph":
+		if p.Endpoint == "" && p.Type != "oss" {
+			return fmt.Errorf("provider %q (%s) requires endpoint", name, p.Type)
+		}
+	}
+	if p.Type == "oss" && p.Region == "" {
+		return fmt.Errorf("provider %q (oss) requires region", name)
+	}
+	if p.Type == "tos" && p.Region == "" {
+		return fmt.Errorf("provider %q (tos) requires region", name)
+	}
+	return nil
 }
 
 // BackendsConfig holds backend-specific credentials and settings.
 type BackendsConfig struct {
 	Local  *LocalBackend  `yaml:"local,omitempty"`
-	NFS    *LocalBackend  `yaml:"nfs,omitempty"`
+	NFS    *NFSBackend    `yaml:"nfs,omitempty"`
 	S3     *S3Backend     `yaml:"s3,omitempty"`
 	WebDAV *WebDAVBackend `yaml:"webdav,omitempty"`
 }
@@ -94,6 +190,49 @@ type BackendsConfig struct {
 // Root; mounts supply their own Target path.
 type LocalBackend struct {
 	Root string `yaml:"root"`
+}
+
+// NFSBackend configures the NFS variant of the filesystem backend. The data
+// layout is identical to local; these knobs cover NFS-specific behaviour.
+// Root is optional: dynamic buckets use dynamic.root and mounts use the
+// parent of their target directory.
+type NFSBackend struct {
+	Root        string `yaml:"root,omitempty"`
+	Retries     *int   `yaml:"retries,omitempty"`
+	RetryDelay  string `yaml:"retry_delay,omitempty"`
+	VerifyMount bool   `yaml:"verify_mount"`
+}
+
+// NFSOptions is the normalized, validated NFS backend configuration.
+type NFSOptions struct {
+	Retries     int
+	RetryDelay  time.Duration
+	VerifyMount bool
+}
+
+// ParseNFS normalizes backends.nfs with defaults. A nil section is valid and
+// yields the defaults, so existing configs using backend nfs keep working.
+func (n *NFSBackend) ParseNFS() (NFSOptions, error) {
+	opts := NFSOptions{Retries: 2, RetryDelay: 100 * time.Millisecond}
+	if n == nil {
+		return opts, nil
+	}
+	if n.Retries != nil {
+		if *n.Retries < 0 {
+			return NFSOptions{}, errors.New("backends.nfs.retries must be non-negative")
+		}
+		opts.Retries = *n.Retries
+	}
+	delay, err := parseDuration(n.RetryDelay, 100*time.Millisecond)
+	if err != nil {
+		return NFSOptions{}, fmt.Errorf("backends.nfs.retry_delay: %w", err)
+	}
+	if delay < 0 {
+		return NFSOptions{}, errors.New("backends.nfs.retry_delay must be non-negative")
+	}
+	opts.RetryDelay = delay
+	opts.VerifyMount = n.VerifyMount
+	return opts, nil
 }
 
 // S3Backend is reserved for the S3 proxy backend (M3).
@@ -219,6 +358,9 @@ func (c *Config) Validate() error {
 	if c.Server.SkipAuth {
 		log.Warn().Msg("server.skip_auth is enabled: signature verification is disabled")
 	}
+	if _, err := c.Backends.NFS.ParseNFS(); err != nil {
+		return err
+	}
 
 	if len(c.Identities) == 0 {
 		return errors.New("at least one identity is required")
@@ -245,6 +387,20 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	seenProvider := make(map[string]bool, len(c.Providers))
+	for name, spec := range c.Providers {
+		if name == "" || strings.ContainsAny(name, ":/") {
+			return fmt.Errorf("invalid provider name %q", name)
+		}
+		if seenProvider[name] {
+			return fmt.Errorf("duplicate provider %q", name)
+		}
+		seenProvider[name] = true
+		if err := validateProviderSpec(name, spec); err != nil {
+			return err
+		}
+	}
+
 	seenMount := make(map[string]bool, len(c.Mounts))
 	for _, mount := range c.Mounts {
 		if err := domain.ValidateBucketName(mount.Name); err != nil {
@@ -257,10 +413,25 @@ func (c *Config) Validate() error {
 		if mount.Target == "" {
 			return fmt.Errorf("mount %q has no target", mount.Name)
 		}
+		if mount.Backend != "" && mount.Provider != "" {
+			return fmt.Errorf("mount %q declares both backend and provider", mount.Name)
+		}
+		if mount.Backend == "" && mount.Provider == "" {
+			return fmt.Errorf("mount %q declares neither backend nor provider", mount.Name)
+		}
 		switch mount.Mode {
 		case "ro", "rw":
 		default:
 			return fmt.Errorf("mount %q has invalid mode %q (want ro or rw)", mount.Name, mount.Mode)
+		}
+		if mount.Provider != "" {
+			if _, ok := c.Providers[mount.Provider]; !ok {
+				return fmt.Errorf("mount %q references unknown provider %q", mount.Name, mount.Provider)
+			}
+			if err := domain.ValidateBucketName(strings.Trim(mount.Target, "/")); err != nil {
+				return fmt.Errorf("mount %q provider target must be an upstream bucket name: %w", mount.Name, err)
+			}
+			continue
 		}
 		switch mount.Backend {
 		case "local", "nfs":
@@ -285,24 +456,36 @@ func (c *Config) Validate() error {
 	}
 
 	if c.Dynamic.Enabled {
-		switch c.Dynamic.Backend {
-		case "local", "nfs":
-			if c.Dynamic.Root == "" {
-				return errors.New("dynamic.root is required when dynamic is enabled")
+		if c.Dynamic.Backend != "" && c.Dynamic.Provider != "" {
+			return errors.New("dynamic declares both backend and provider")
+		}
+		if c.Dynamic.Backend == "" && c.Dynamic.Provider == "" {
+			return errors.New("dynamic declares neither backend nor provider")
+		}
+		if c.Dynamic.Provider != "" {
+			if _, ok := c.Providers[c.Dynamic.Provider]; !ok {
+				return fmt.Errorf("dynamic references unknown provider %q", c.Dynamic.Provider)
 			}
-		case "s3":
-			if c.Backends.S3 == nil {
-				return errors.New("dynamic backend s3 requires backends.s3 configuration")
+		} else {
+			switch c.Dynamic.Backend {
+			case "local", "nfs":
+				if c.Dynamic.Root == "" {
+					return errors.New("dynamic.root is required when dynamic is enabled")
+				}
+			case "s3":
+				if c.Backends.S3 == nil {
+					return errors.New("dynamic backend s3 requires backends.s3 configuration")
+				}
+			case "webdav":
+				if c.Backends.WebDAV == nil {
+					return errors.New("dynamic backend webdav requires backends.webdav configuration")
+				}
+				if c.Dynamic.Root == "" {
+					return errors.New("dynamic.root is required for the webdav backend")
+				}
+			default:
+				return fmt.Errorf("dynamic backend %q is not supported", c.Dynamic.Backend)
 			}
-		case "webdav":
-			if c.Backends.WebDAV == nil {
-				return errors.New("dynamic backend webdav requires backends.webdav configuration")
-			}
-			if c.Dynamic.Root == "" {
-				return errors.New("dynamic.root is required for the webdav backend")
-			}
-		default:
-			return fmt.Errorf("dynamic backend %q is not supported", c.Dynamic.Backend)
 		}
 	}
 	return nil

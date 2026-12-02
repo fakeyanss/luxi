@@ -30,10 +30,12 @@ const (
 
 // capturedRequest keeps only the parts of a request that survive body reads.
 type capturedRequest struct {
-	method string
-	path   string
-	query  url.Values
-	header http.Header
+	method           string
+	path             string
+	query            url.Values
+	header           http.Header
+	contentLength    int64
+	transferEncoding []string
 }
 
 type fakeObject struct {
@@ -42,6 +44,15 @@ type fakeObject struct {
 	metadata     map[string]string
 	storageClass string
 }
+
+// nonSeekable mimics an HTTP request body: it can report a declared length
+// but cannot be rewound for payload hashing.
+type nonSeekable struct {
+	io.Reader
+	size int64
+}
+
+func (n nonSeekable) Size() int64 { return n.size }
 
 // fakeS3 is a deliberately small S3 endpoint used to exercise the SDK client:
 // it stores payloads in memory and can inject an error response for any call.
@@ -93,10 +104,12 @@ func (f *fakeS3) object(bucket, key string) *fakeObject {
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.last = capturedRequest{
-		method: r.Method,
-		path:   r.URL.Path,
-		query:  r.URL.Query(),
-		header: r.Header.Clone(),
+		method:           r.Method,
+		path:             r.URL.Path,
+		query:            r.URL.Query(),
+		header:           r.Header.Clone(),
+		contentLength:    r.ContentLength,
+		transferEncoding: append([]string(nil), r.TransferEncoding...),
 	}
 	status, code, message, noBody := f.errStatus, f.errCode, f.errMessage, f.errNoBody
 	f.mu.Unlock()
@@ -541,6 +554,81 @@ func TestPutGetRoundtripUsesUpstreamCredentialsAndPreservesMetadata(t *testing.T
 	}
 	if got := last.header.Get("If-None-Match"); got != `"other-etag"` {
 		t.Fatalf("If-None-Match header = %q", got)
+	}
+}
+
+func TestPutObjectStreamsNonSeekableBody(t *testing.T) {
+	b, fake := newTestBackend(t)
+	ctx := context.Background()
+	payload := "streamed body"
+	body := nonSeekable{Reader: strings.NewReader(payload), size: int64(len(payload))}
+
+	info, err := b.PutObject(ctx, "proxy-bucket", "stream.txt", body, contracts.PutObjectOptions{
+		ContentType:   "text/plain",
+		ContentLength: int64(len(payload)),
+	})
+	if err != nil {
+		t.Fatalf("PutObject() error = %v", err)
+	}
+	if info.Size != int64(len(payload)) {
+		t.Fatalf("PutObject Size = %d, want %d", info.Size, len(payload))
+	}
+	obj := fake.object("proxy-bucket", "stream.txt")
+	if obj == nil || string(obj.data) != payload {
+		t.Fatalf("upstream object = %+v", obj)
+	}
+
+	last := fake.lastRequest()
+	if got := last.header.Get("X-Amz-Content-Sha256"); got != "UNSIGNED-PAYLOAD" {
+		t.Fatalf("x-amz-content-sha256 = %q, want UNSIGNED-PAYLOAD", got)
+	}
+	if got := last.header.Get("Expect"); got != "" {
+		t.Fatalf("Expect header unexpectedly present: %q", got)
+	}
+	if last.contentLength != int64(len(payload)) {
+		t.Fatalf("Content-Length = %d, want %d", last.contentLength, len(payload))
+	}
+	if len(last.transferEncoding) != 0 {
+		t.Fatalf("Transfer-Encoding = %v, want empty", last.transferEncoding)
+	}
+	if auth := last.header.Get("Authorization"); !strings.Contains(auth, "Credential="+testAccessKey+"/") {
+		t.Fatalf("upstream Authorization missing backend credentials: %q", auth)
+	}
+}
+
+func TestUploadPartStreamsNonSeekableBody(t *testing.T) {
+	b, fake := newTestBackend(t)
+	ctx := context.Background()
+	upload, err := b.CreateMultipartUpload(ctx, "proxy-bucket", "big.bin", contracts.PutObjectOptions{})
+	if err != nil {
+		t.Fatalf("CreateMultipartUpload() error = %v", err)
+	}
+
+	payload := "part-body"
+	body := nonSeekable{Reader: strings.NewReader(payload), size: int64(len(payload))}
+	part, err := b.UploadPart(ctx, "proxy-bucket", "big.bin", upload.UploadID, 1, body)
+	if err != nil {
+		t.Fatalf("UploadPart() error = %v", err)
+	}
+	if part.PartNumber != 1 || part.Size != int64(len(payload)) || part.ETag == "" {
+		t.Fatalf("part = %+v", part)
+	}
+
+	last := fake.lastRequest()
+	if got := last.header.Get("X-Amz-Content-Sha256"); got != "UNSIGNED-PAYLOAD" {
+		t.Fatalf("x-amz-content-sha256 = %q, want UNSIGNED-PAYLOAD", got)
+	}
+	if got := last.header.Get("Expect"); got != "" {
+		t.Fatalf("Expect header unexpectedly present: %q", got)
+	}
+	if last.contentLength != int64(len(payload)) {
+		t.Fatalf("Content-Length = %d, want %d", last.contentLength, len(payload))
+	}
+	if len(last.transferEncoding) != 0 {
+		t.Fatalf("Transfer-Encoding = %v, want empty", last.transferEncoding)
+	}
+	if got := last.query.Get("partNumber"); got != "1" {
+		t.Fatalf("partNumber = %q", got)
 	}
 }
 

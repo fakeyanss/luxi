@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${ROOT}/target/luxi"
 PORT="${LUXI_E2E_PORT:-19000}"
+BACKEND="${LUXI_E2E_BACKEND:-local}"
 ADDR="127.0.0.1:${PORT}"
 TMP="$(mktemp -d)"
 PID=""
@@ -38,10 +39,15 @@ identities:
     allowed_buckets: ["*"]
 dynamic:
   enabled: true
-  backend: "local"
+  backend: "${BACKEND}"
   root: "${TMP}/buckets"
   allow_delete_bucket: true
 mounts: []
+backends:
+  nfs:
+    retries: 1
+    retry_delay: "1ms"
+    verify_mount: false
 EOF
 chmod 600 "${TMP}/config.yaml"
 
@@ -151,4 +157,4 @@ check "DeleteMultipartObject" "${status}" "204"
 status="$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "${BASE}/e2e-bucket")"
 check "DeleteBucket" "${status}" "204"
 
-echo "e2e passed; data dir: ${TMP}/buckets"
+echo "e2e (${BACKEND}) passed; data dir: ${TMP}/buckets"

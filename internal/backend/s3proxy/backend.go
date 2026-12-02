@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
@@ -227,9 +228,15 @@ func (b *Backend) PutObject(ctx context.Context, bucket, key string, body io.Rea
 	if opts.StorageClass != "" {
 		in.StorageClass = types.StorageClass(opts.StorageClass)
 	}
-	size := readerSize(body)
+	size := opts.ContentLength
+	if size <= 0 {
+		size = readerSize(body)
+	}
+	if size > 0 {
+		in.ContentLength = size
+	}
 
-	out, err := b.client.PutObject(ctx, in)
+	out, err := b.client.PutObject(ctx, in, streamingOptions(body)...)
 	if err != nil {
 		return contracts.ObjectInfo{}, mapError(err, opObject)
 	}
@@ -326,13 +333,14 @@ func (b *Backend) CreateMultipartUpload(ctx context.Context, bucket, key string,
 func (b *Backend) UploadPart(ctx context.Context, bucket, key, uploadID string, partNumber int, body io.Reader) (contracts.Part, error) {
 	size := readerSize(body)
 	in := &s3.UploadPartInput{
-		Bucket:     aws.String(bucket),
-		Key:        aws.String(key),
-		UploadId:   aws.String(uploadID),
-		PartNumber: int32(partNumber),
-		Body:       body,
+		Bucket:        aws.String(bucket),
+		Key:           aws.String(key),
+		UploadId:      aws.String(uploadID),
+		PartNumber:    int32(partNumber),
+		Body:          body,
+		ContentLength: size,
 	}
-	out, err := b.client.UploadPart(ctx, in)
+	out, err := b.client.UploadPart(ctx, in, streamingOptions(body)...)
 	if err != nil {
 		return contracts.Part{}, mapError(err, opObject)
 	}
@@ -474,15 +482,41 @@ func copySource(bucket, key string) string {
 	return "/" + url.PathEscape(bucket) + "/" + strings.Join(segments, "/")
 }
 
+// streamingOptions keeps a non-seekable request body streaming. The SDK's
+// default SigV4 middleware rewinds the body to compute a payload SHA256,
+// which fails for an HTTP request stream. UNSIGNED-PAYLOAD avoids the rewind
+// and is accepted by AWS S3 over HTTPS as well as by the S3-compatible clouds
+// that reject aws-chunked. Expect: 100-continue is disabled because several
+// S3-compatible endpoints do not implement it. Seekable bodies (the unit-test
+// and in-process callers) keep the normal signed-payload path.
+func streamingOptions(body io.Reader) []func(*s3.Options) {
+	if _, ok := body.(io.Seeker); ok {
+		return nil
+	}
+	return []func(*s3.Options){func(o *s3.Options) {
+		o.APIOptions = append(o.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
+		o.ContinueHeaderThresholdBytes = -1
+	}}
+}
+
 // readerSize reports a known payload length when the reader exposes one. A
-// pure stream (such as an HTTP request body) returns 0; SDK uploads do not
-// buffer the payload, so no other size can be known before the call.
+// pure stream with no declared length returns 0; SDK uploads do not buffer the
+// payload, so no other size can be known before the call.
 func readerSize(r io.Reader) int64 {
+	if r == nil {
+		return 0
+	}
 	switch v := r.(type) {
 	case interface{ Len() int }:
-		return int64(v.Len())
+		n := int64(v.Len())
+		if n >= 0 {
+			return n
+		}
 	case interface{ Size() int64 }:
-		return v.Size()
+		n := v.Size()
+		if n >= 0 {
+			return n
+		}
 	}
 	return 0
 }

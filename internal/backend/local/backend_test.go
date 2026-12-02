@@ -147,3 +147,20 @@ func TestSymlinkEscapeIsRejected(t *testing.T) {
 		t.Fatalf("expected AccessDenied, got %v", err)
 	}
 }
+
+func TestDeleteObjectPrunesEmptyPrefixDirs(t *testing.T) {
+	ctx := context.Background()
+	b := newTestBackend(t)
+	if _, err := b.PutObject(ctx, "test-bucket", "a/b/c.txt", strings.NewReader("x"), contracts.PutObjectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.DeleteObject(ctx, "test-bucket", "a/b/c.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(b.Root(), "test-bucket", "a")); !os.IsNotExist(err) {
+		t.Fatalf("empty prefix directory was not pruned: %v", err)
+	}
+	if err := b.DeleteBucket(ctx, "test-bucket"); err != nil {
+		t.Fatalf("DeleteBucket after deleting prefix object: %v", err)
+	}
+}

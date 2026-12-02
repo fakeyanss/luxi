@@ -51,19 +51,30 @@ func writeError(w http.ResponseWriter, r *http.Request, serr *domain.S3Error) {
 }
 
 // limitedReadCloser enforces the configured maximum body size and reports a
-// protocol error instead of leaking an internal error to the client.
+// protocol error instead of leaking an internal error to the client. Size
+// exposes the decoded payload length to streaming backends that can use it to
+// set Content-Length without buffering the request.
 type limitedReadCloser struct {
 	inner     io.ReadCloser
 	remaining int64
 	max       int64
+	size      int64
 }
 
-func limitBody(body io.ReadCloser, max int64) io.ReadCloser {
+// limitBody optionally records the decoded payload length. A negative or
+// omitted length means the client did not declare one.
+func limitBody(body io.ReadCloser, max int64, known ...int64) io.ReadCloser {
 	if max <= 0 || body == nil {
 		return body
 	}
-	return &limitedReadCloser{inner: body, remaining: max, max: max}
+	size := int64(-1)
+	if len(known) > 0 {
+		size = known[0]
+	}
+	return &limitedReadCloser{inner: body, remaining: max, max: max, size: size}
 }
+
+func (l *limitedReadCloser) Size() int64 { return l.size }
 
 func (l *limitedReadCloser) Read(p []byte) (int, error) {
 	if l.remaining <= 0 {

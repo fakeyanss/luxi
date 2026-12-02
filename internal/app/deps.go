@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -8,12 +9,14 @@ import (
 	"github.com/fakeyanss/luxi/internal/api"
 	"github.com/fakeyanss/luxi/internal/auth"
 	"github.com/fakeyanss/luxi/internal/backend/local"
+	"github.com/fakeyanss/luxi/internal/backend/nfs"
 	"github.com/fakeyanss/luxi/internal/backend/s3proxy"
 	"github.com/fakeyanss/luxi/internal/backend/webdav"
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 	"github.com/fakeyanss/luxi/internal/namespace"
 	"github.com/fakeyanss/luxi/internal/observability"
+	"github.com/fakeyanss/luxi/internal/providers"
 	"github.com/fakeyanss/luxi/pkg/logger"
 	"github.com/rs/zerolog/log"
 )
@@ -60,47 +63,69 @@ func buildAPI(cfg *config.Config) (api.Dependencies, error) {
 	}, nil
 }
 
+// constructCtx is used only while SDK clients are built. Per-request contexts
+// come from the HTTP handler; no long-lived operation is tied to this one.
+var constructCtx = context.Background()
+
 func buildResolver(cfg *config.Config) (*namespace.Resolver, error) {
 	var dynamic *namespace.Dynamic
 	if cfg.Dynamic.Enabled {
-		backend, err := buildDynamicBackend(cfg)
+		backend, err := buildDynamicBackend(constructCtx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("initialize dynamic backend: %w", err)
 		}
 		dynamic = &namespace.Dynamic{
 			Backend:           backend,
-			BackendName:       cfg.Dynamic.Backend,
+			BackendName:       cfg.Dynamic.BackendName(),
 			AllowDeleteBucket: cfg.Dynamic.AllowDeleteBucket,
 		}
-		log.Info().Str("backend", cfg.Dynamic.Backend).Msg("dynamic namespace ready")
+		log.Info().Str("backend", cfg.Dynamic.BackendName()).Msg("dynamic namespace ready")
 	}
 
 	mounts := make([]namespace.Mount, 0, len(cfg.Mounts))
 	for _, m := range cfg.Mounts {
-		backend, bucket, target, err := buildMountBackend(cfg, m)
+		backend, bucket, target, err := buildMountBackend(constructCtx, cfg, m)
 		if err != nil {
 			return nil, fmt.Errorf("initialize mount %q: %w", m.Name, err)
 		}
 		mounts = append(mounts, namespace.Mount{
 			Name:        m.Name,
 			Backend:     backend,
-			BackendName: m.Backend,
+			BackendName: m.BackendName(),
 			Bucket:      bucket,
 			Mode:        m.Mode,
 		})
-		log.Info().Str("bucket", m.Name).Str("backend", m.Backend).Str("target", target).Str("mode", m.Mode).Msg("static mount ready")
+		log.Info().Str("bucket", m.Name).Str("backend", m.BackendName()).Str("target", target).Str("mode", m.Mode).Msg("static mount ready")
 	}
 	return namespace.New(mounts, dynamic), nil
 }
 
-func buildDynamicBackend(cfg *config.Config) (contracts.StorageBackend, error) {
+func buildDynamicBackend(ctx context.Context, cfg *config.Config) (contracts.StorageBackend, error) {
+	if cfg.Dynamic.Provider != "" {
+		spec, ok := cfg.Providers[cfg.Dynamic.Provider]
+		if !ok {
+			return nil, fmt.Errorf("unknown dynamic provider %q", cfg.Dynamic.Provider)
+		}
+		return providers.New(ctx, spec)
+	}
 	switch cfg.Dynamic.Backend {
-	case "local", "nfs":
+	case "local":
 		b, err := local.New(cfg.Dynamic.Root)
 		if err != nil {
 			return nil, err
 		}
 		log.Info().Str("root", b.Root()).Msg("filesystem dynamic root ready")
+		return b, nil
+	case "nfs":
+		opts, err := cfg.Backends.NFS.ParseNFS()
+		if err != nil {
+			return nil, err
+		}
+		b, err := nfs.New(cfg.Dynamic.Root, opts)
+		if err != nil {
+			return nil, err
+		}
+		log.Info().Str("root", b.Root()).Int("retries", opts.Retries).Msg("NFS dynamic root ready")
 		return b, nil
 	case "s3":
 		return s3proxy.New(*cfg.Backends.S3)
@@ -112,14 +137,40 @@ func buildDynamicBackend(cfg *config.Config) (contracts.StorageBackend, error) {
 	}
 }
 
-func buildMountBackend(cfg *config.Config, m config.MountConfig) (contracts.StorageBackend, string, string, error) {
+func buildMountBackend(ctx context.Context, cfg *config.Config, m config.MountConfig) (contracts.StorageBackend, string, string, error) {
+	if m.Provider != "" {
+		spec, ok := cfg.Providers[m.Provider]
+		if !ok {
+			return nil, "", "", fmt.Errorf("unknown provider %q", m.Provider)
+		}
+		b, err := providers.New(ctx, spec)
+		if err != nil {
+			return nil, "", "", err
+		}
+		bucket := strings.Trim(m.Target, "/")
+		return b, bucket, bucket, nil
+	}
 	switch m.Backend {
-	case "local", "nfs":
+	case "local":
 		abs, err := filepath.Abs(m.Target)
 		if err != nil {
 			return nil, "", "", err
 		}
 		b, err := local.New(filepath.Dir(abs))
+		if err != nil {
+			return nil, "", "", err
+		}
+		return b, filepath.Base(abs), abs, nil
+	case "nfs":
+		abs, err := filepath.Abs(m.Target)
+		if err != nil {
+			return nil, "", "", err
+		}
+		opts, err := cfg.Backends.NFS.ParseNFS()
+		if err != nil {
+			return nil, "", "", err
+		}
+		b, err := nfs.New(filepath.Dir(abs), opts)
 		if err != nil {
 			return nil, "", "", err
 		}
