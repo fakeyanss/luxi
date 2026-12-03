@@ -210,6 +210,8 @@ make e2e-backends   # S3 代理 / WebDAV 后端集成测试
 make e2e-providers  # 全部原生 provider 与配置 / 装配层测试
 ```
 
+CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt 检查、`make all`、`go test -race ./...`，以及 `make compat` / `make e2e` / `make e2e-nfs` / `make e2e-backends` / `make e2e-providers`。
+
 `make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。`make e2e-nfs` 用同一套检查验证 NFS 后端（测试环境没有真实 NFS 服务，因此 `verify_mount: false`，目录由临时目录充当）。
 
 `make compat` 已改为纯 Go：用 AWS SDK for Go v2 的 `s3.Client` 打真实 HTTP 服务，走完整 SigV4 流程，覆盖桶/对象生命周期、用户元数据、Range、条件头、V1/V2 列举、CopyObject、DeleteObjects、multipart 完整生命周期，以及 presigned PUT/GET。不再依赖 Python / boto3 / 虚拟环境。单元测试另用 AWS SDK 签名请求验证 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 验签。
