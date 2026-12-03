@@ -1,4 +1,4 @@
-package s3proxy
+package s3
 
 import (
 	"errors"

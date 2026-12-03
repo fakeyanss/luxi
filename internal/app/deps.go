@@ -10,7 +10,7 @@ import (
 	"github.com/fakeyanss/luxi/internal/auth"
 	"github.com/fakeyanss/luxi/internal/backend/local"
 	"github.com/fakeyanss/luxi/internal/backend/nfs"
-	"github.com/fakeyanss/luxi/internal/backend/s3proxy"
+	s3backend "github.com/fakeyanss/luxi/internal/backend/s3"
 	"github.com/fakeyanss/luxi/internal/backend/webdav"
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
@@ -128,7 +128,7 @@ func buildDynamicBackend(ctx context.Context, cfg *config.Config) (contracts.Sto
 		log.Info().Str("root", b.Root()).Int("retries", opts.Retries).Msg("NFS dynamic root ready")
 		return b, nil
 	case "s3":
-		return s3proxy.New(*cfg.Backends.S3)
+		return s3backend.New(*cfg.Backends.S3)
 	case "webdav":
 		endpoint := strings.TrimRight(cfg.Backends.WebDAV.Endpoint, "/") + "/" + strings.Trim(cfg.Dynamic.Root, "/")
 		return webdav.New(endpoint, cfg.Backends.WebDAV.Username, cfg.Backends.WebDAV.Password)
@@ -176,7 +176,7 @@ func buildMountBackend(ctx context.Context, cfg *config.Config, m config.MountCo
 		}
 		return b, filepath.Base(abs), abs, nil
 	case "s3":
-		b, err := s3proxy.New(*cfg.Backends.S3)
+		b, err := s3backend.New(*cfg.Backends.S3)
 		if err != nil {
 			return nil, "", "", err
 		}
