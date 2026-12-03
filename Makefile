@@ -31,7 +31,7 @@ compat: set-env
 	go test -count=1 -v ./internal/compat
 
 e2e-backends: set-env
-	go test -count=1 -v ./internal/backend/s3proxy ./internal/backend/webdav
+	go test -count=1 -v ./internal/backend/s3 ./internal/backend/webdav
 
 e2e-providers: set-env
 	go test -count=1 -v ./internal/backend/... ./internal/providers/... ./internal/config/... ./internal/app/...

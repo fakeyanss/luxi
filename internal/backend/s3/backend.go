@@ -1,9 +1,9 @@
-// Package s3proxy implements the S3 proxy backend. Luxi fronts clients with
-// the S3 protocol and forwards each operation to an upstream S3-compatible
-// service. The two trust chains are kept separate: client credentials are
-// verified by the API layer and never reach this package, while every upstream
-// request is signed with the backend's own static credentials by the AWS SDK.
-package s3proxy
+// Package s3 implements the generic S3 backend. Luxi fronts clients with
+// the S3 protocol and forwards each operation to an upstream S3 service.
+// The two trust chains are kept separate: client credentials are verified by
+// the API layer and never reach this package, while every upstream request is
+// signed with the backend's own static credentials by the AWS SDK.
+package s3
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
@@ -29,9 +29,9 @@ const (
 	maxListKeys   int32 = 1000
 )
 
-// Backend is a stateless proxy to one upstream S3-compatible service.
+// Backend is a stateless client for one upstream S3 service.
 type Backend struct {
-	client *s3.Client
+	client *awss3.Client
 	cap    contracts.Capability
 }
 
@@ -41,14 +41,14 @@ type Backend struct {
 func New(cfg config.S3Backend) (*Backend, error) {
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
-		return nil, errors.New("s3proxy: endpoint is required")
+		return nil, errors.New("s3: endpoint is required")
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, fmt.Errorf("s3proxy: invalid endpoint %q", endpoint)
+		return nil, fmt.Errorf("s3: invalid endpoint %q", endpoint)
 	}
 	if cfg.AccessKey == "" || cfg.SecretKey == "" {
-		return nil, errors.New("s3proxy: access_key and secret_key are required")
+		return nil, errors.New("s3: access_key and secret_key are required")
 	}
 	region := cfg.Region
 	if region == "" {
@@ -59,7 +59,7 @@ func New(cfg config.S3Backend) (*Backend, error) {
 		Region:      region,
 		Credentials: credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""),
 	}
-	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+	client := awss3.NewFromConfig(awsCfg, func(o *awss3.Options) {
 		o.BaseEndpoint = aws.String(endpoint)
 		o.UsePathStyle = cfg.ForcePathStyle
 	})
@@ -83,7 +83,7 @@ func New(cfg config.S3Backend) (*Backend, error) {
 func (b *Backend) Capability() contracts.Capability { return b.cap }
 
 func (b *Backend) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
-	out, err := b.client.ListBuckets(ctx, &s3.ListBucketsInput{})
+	out, err := b.client.ListBuckets(ctx, &awss3.ListBucketsInput{})
 	if err != nil {
 		return nil, mapError(err, opOther)
 	}
@@ -98,7 +98,7 @@ func (b *Backend) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 }
 
 func (b *Backend) CreateBucket(ctx context.Context, bucket string) error {
-	_, err := b.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	_, err := b.client.CreateBucket(ctx, &awss3.CreateBucketInput{Bucket: aws.String(bucket)})
 	if err != nil {
 		return mapError(err, opCreateBucket)
 	}
@@ -106,7 +106,7 @@ func (b *Backend) CreateBucket(ctx context.Context, bucket string) error {
 }
 
 func (b *Backend) HeadBucket(ctx context.Context, bucket string) error {
-	_, err := b.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)})
+	_, err := b.client.HeadBucket(ctx, &awss3.HeadBucketInput{Bucket: aws.String(bucket)})
 	if err != nil {
 		return mapError(err, opBucket)
 	}
@@ -114,7 +114,7 @@ func (b *Backend) HeadBucket(ctx context.Context, bucket string) error {
 }
 
 func (b *Backend) DeleteBucket(ctx context.Context, bucket string) error {
-	_, err := b.client.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(bucket)})
+	_, err := b.client.DeleteBucket(ctx, &awss3.DeleteBucketInput{Bucket: aws.String(bucket)})
 	if err != nil {
 		return mapError(err, opDeleteBucket)
 	}
@@ -122,7 +122,7 @@ func (b *Backend) DeleteBucket(ctx context.Context, bucket string) error {
 }
 
 func (b *Backend) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
-	in := &s3.ListObjectsV2Input{Bucket: aws.String(req.Bucket)}
+	in := &awss3.ListObjectsV2Input{Bucket: aws.String(req.Bucket)}
 	if req.Prefix != "" {
 		in.Prefix = aws.String(req.Prefix)
 	}
@@ -173,7 +173,7 @@ func (b *Backend) ListObjects(ctx context.Context, req contracts.ListObjectsRequ
 }
 
 func (b *Backend) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
-	out, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	out, err := b.client.HeadObject(ctx, &awss3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
 	if err != nil {
 		return contracts.ObjectInfo{}, mapError(err, opObject)
 	}
@@ -182,7 +182,7 @@ func (b *Backend) HeadObject(ctx context.Context, bucket, key string) (contracts
 }
 
 func (b *Backend) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
-	in := &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}
+	in := &awss3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}
 	if spec := req.Range; spec != nil {
 		in.Range = aws.String(formatRange(spec))
 	}
@@ -215,7 +215,7 @@ func (b *Backend) GetObject(ctx context.Context, bucket, key string, req contrac
 }
 
 func (b *Backend) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
-	in := &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), Body: body}
+	in := &awss3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), Body: body}
 	if opts.ContentType != "" {
 		in.ContentType = aws.String(opts.ContentType)
 	}
@@ -245,7 +245,7 @@ func (b *Backend) PutObject(ctx context.Context, bucket, key string, body io.Rea
 }
 
 func (b *Backend) DeleteObject(ctx context.Context, bucket, key string) error {
-	_, err := b.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	_, err := b.client.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
 	if err != nil {
 		return mapError(err, opObject)
 	}
@@ -256,7 +256,7 @@ func (b *Backend) DeleteObject(ctx context.Context, bucket, key string) error {
 // source object is never streamed through luxi, and copy-source conditions are
 // enforced by the upstream service.
 func (b *Backend) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string, opts contracts.CopyObjectOptions) (contracts.ObjectInfo, error) {
-	in := &s3.CopyObjectInput{
+	in := &awss3.CopyObjectInput{
 		Bucket:     aws.String(dstBucket),
 		Key:        aws.String(dstKey),
 		CopySource: aws.String(copySource(srcBucket, srcKey)),
@@ -309,7 +309,7 @@ func (b *Backend) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, 
 }
 
 func (b *Backend) CreateMultipartUpload(ctx context.Context, bucket, key string, opts contracts.PutObjectOptions) (contracts.MultipartUpload, error) {
-	in := &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key)}
+	in := &awss3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key)}
 	if opts.ContentType != "" {
 		in.ContentType = aws.String(opts.ContentType)
 	}
@@ -332,7 +332,7 @@ func (b *Backend) CreateMultipartUpload(ctx context.Context, bucket, key string,
 
 func (b *Backend) UploadPart(ctx context.Context, bucket, key, uploadID string, partNumber int, body io.Reader) (contracts.Part, error) {
 	size := readerSize(body)
-	in := &s3.UploadPartInput{
+	in := &awss3.UploadPartInput{
 		Bucket:        aws.String(bucket),
 		Key:           aws.String(key),
 		UploadId:      aws.String(uploadID),
@@ -360,7 +360,7 @@ func (b *Backend) CompleteMultipartUpload(ctx context.Context, bucket, key, uplo
 			ETag:       aws.String(part.ETag),
 		})
 	}
-	in := &s3.CompleteMultipartUploadInput{
+	in := &awss3.CompleteMultipartUploadInput{
 		Bucket:          aws.String(bucket),
 		Key:             aws.String(key),
 		UploadId:        aws.String(uploadID),
@@ -374,7 +374,7 @@ func (b *Backend) CompleteMultipartUpload(ctx context.Context, bucket, key, uplo
 }
 
 func (b *Backend) AbortMultipartUpload(ctx context.Context, bucket, key, uploadID string) error {
-	_, err := b.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
+	_, err := b.client.AbortMultipartUpload(ctx, &awss3.AbortMultipartUploadInput{
 		Bucket:   aws.String(bucket),
 		Key:      aws.String(key),
 		UploadId: aws.String(uploadID),
@@ -386,7 +386,7 @@ func (b *Backend) AbortMultipartUpload(ctx context.Context, bucket, key, uploadI
 }
 
 func (b *Backend) ListParts(ctx context.Context, bucket, key, uploadID string) (contracts.ListPartsResult, error) {
-	out, err := b.client.ListParts(ctx, &s3.ListPartsInput{
+	out, err := b.client.ListParts(ctx, &awss3.ListPartsInput{
 		Bucket:   aws.String(bucket),
 		Key:      aws.String(key),
 		UploadId: aws.String(uploadID),
@@ -412,7 +412,7 @@ func (b *Backend) ListParts(ctx context.Context, bucket, key, uploadID string) (
 }
 
 func (b *Backend) ListMultipartUploads(ctx context.Context, bucket string) ([]contracts.MultipartUpload, error) {
-	out, err := b.client.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(bucket)})
+	out, err := b.client.ListMultipartUploads(ctx, &awss3.ListMultipartUploadsInput{Bucket: aws.String(bucket)})
 	if err != nil {
 		return nil, mapError(err, opBucket)
 	}
@@ -489,11 +489,11 @@ func copySource(bucket, key string) string {
 // that reject aws-chunked. Expect: 100-continue is disabled because several
 // S3-compatible endpoints do not implement it. Seekable bodies (the unit-test
 // and in-process callers) keep the normal signed-payload path.
-func streamingOptions(body io.Reader) []func(*s3.Options) {
+func streamingOptions(body io.Reader) []func(*awss3.Options) {
 	if _, ok := body.(io.Seeker); ok {
 		return nil
 	}
-	return []func(*s3.Options){func(o *s3.Options) {
+	return []func(*awss3.Options){func(o *awss3.Options) {
 		o.APIOptions = append(o.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
 		o.ContinueHeaderThresholdBytes = -1
 	}}

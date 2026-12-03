@@ -12,7 +12,7 @@ import (
 	"errors"
 
 	"github.com/fakeyanss/luxi/internal/backend/native"
-	"github.com/fakeyanss/luxi/internal/backend/s3proxy"
+	s3backend "github.com/fakeyanss/luxi/internal/backend/s3"
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
@@ -27,7 +27,7 @@ func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("ceph: access_key and secret_key are required")
 	}
-	return s3proxy.New(config.S3Backend{
+	return s3backend.New(config.S3Backend{
 		Endpoint:       o.Endpoint,
 		Region:         o.Region,
 		AccessKey:      o.AccessKey,
