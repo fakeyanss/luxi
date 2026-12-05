@@ -183,7 +183,7 @@ internal/
   backend/nfs/          NFS 后端（文件系统布局 + 挂载校验 + 瞬时错误重试）
   backend/native/      原生 provider 共享适配层（能力 / 错误 / 无状态 multipart）
   backend/oss|cos|tos|bos|gcs|azure|minio|ceph/  各家官方 SDK 的原生协议驱动
-  backend/s3proxy/      通用 S3 后端代理（上游重签）
+  backend/s3/           通用 S3 后端（上游重签）
   backend/webdav/       WebDAV 后端
   config/               配置解析与校验（含具名 provider 校验）
   contracts/            后端接口与 DTO
