@@ -223,9 +223,5 @@ CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt
 - 本地后端禁止跟随指向 bucket root 之外的符号链接；列举时跳过所有符号链接。
 - 动态区只归属一个 backend；静态 mount 优先，创建同名 bucket 返回 `BucketAlreadyExists`。
 - `.luxi_meta` 是可整体删除的元数据镜像；删掉后数据仍可读，ETag 会按 size 变化按需重算。
-- NFS 复用文件系统数据布局；一致性、`rename` 原子性和锁语义取决于服务端。重试只覆盖可重放的操作，不修复服务端数据损坏；`verify_mount` 默认为关闭。
 - 通用 S3 后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。对非 `io.Seeker` 输入，PutObject / UploadPart 返回的大小为 0，Head / Get / List 返回准确大小。
-- 原生 provider 的 multipart / CopyObject 由 `native` 层用普通对象操作仿真：分片暂存于 bucket 内 `.luxi-mpu/<uploadID>/` 前缀下，列举时对客户端隐藏，完成后清理；上传 ID 自带状态，luxi 不落本地元数据，任意实例都能续传。代价是 CompleteMultipartUpload 会把分片读回网关再写出，超大对象建议直接用厂商 SDK 的分片能力。
 - WebDAV 后端不支持 Range、条件头、CopyObject、multipart 和 delimiter 列举，能力位会如实返回 `501`。
-- AWS CLI、mc、rclone 本机未安装，未直接实跑；纯 Go 兼容性测试覆盖了它们依赖的核心 SDK 流程。5GB 大文件未实跑。
-- 各云厂商真实账号 / 私有端点未做联调；原生 provider 通过包内 `httptest` 线协议断言与官方 SDK 构造器测试覆盖（`make test`）。MinIO / Ceph RGW 的对象层原生协议就是 S3，因此这两类仍使用 SigV4，而不是伪装成其他协议。
