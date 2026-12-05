@@ -509,4 +509,4 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 
 ### 11.8 仍待办
 
-不改动第 1 节 "非目标" 清单；以下为工程层面的后续项，不是新功能承诺：接入 CI 跑 `make all` + `make compat` + `make e2e-*`；在具备凭证的环境做各厂商真实联调与 5GB 大文件实测；补装 AWS CLI / mc / rclone 做第三方客户端实测；按需评估 virtual-host-style 与多段 Range。
+不改动第 1 节 "非目标" 清单。~~接入 CI 跑 `make all` + `make compat` + `make e2e-*`~~ → **已接入**：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 时跑 gofmt 检查、`make all`、`go test -race ./...` 以及 `make compat` / `e2e` / `e2e-nfs` / `e2e-backends` / `e2e-providers`。仍待办（工程层面的后续项，不是新功能承诺）：在具备凭证的环境做各厂商真实联调与 5GB 大文件实测；补装 AWS CLI / mc / rclone 做第三方客户端实测；按需评估 virtual-host-style 与多段 Range。

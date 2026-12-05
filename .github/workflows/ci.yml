@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Unit tests, vet and build
+        run: make all
+
+      - name: Race detector
+        run: go test -race ./...
+
+      - name: S3 client compatibility (pure Go)
+        run: make compat
+
+      - name: End-to-end (local backend)
+        run: make e2e
+
+      - name: End-to-end (NFS backend)
+        run: make e2e-nfs
+
+      - name: Backend integration (S3 proxy / WebDAV)
+        run: make e2e-backends
+
+      - name: Native providers
+        run: make e2e-providers
