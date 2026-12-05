@@ -87,23 +87,35 @@
   <rect class="sub-infra" x="680" y="714" width="560" height="162" rx="10"/>
   <text class="title" x="960" y="736">对象存储服务</text>
   <g>
+    <rect x="700" y="768" width="80" height="52" fill="#ffffff"/>
+    <line class="cyl" x1="700" y1="768" x2="700" y2="820"/>
+    <line class="cyl" x1="780" y1="768" x2="780" y2="820"/>
     <ellipse class="cyl" cx="740" cy="768" rx="40" ry="10"/>
-    <path class="cyl" d="M700 768 L700 820 A40 10 0 0 1 780 820 L780 768"/>
+    <ellipse class="cyl" cx="740" cy="820" rx="40" ry="10"/>
     <text class="small" x="740" y="850">OSS / COS</text>
   </g>
   <g>
+    <rect x="810" y="768" width="80" height="52" fill="#ffffff"/>
+    <line class="cyl" x1="810" y1="768" x2="810" y2="820"/>
+    <line class="cyl" x1="890" y1="768" x2="890" y2="820"/>
     <ellipse class="cyl" cx="850" cy="768" rx="40" ry="10"/>
-    <path class="cyl" d="M810 768 L810 820 A40 10 0 0 1 890 820 L890 768"/>
+    <ellipse class="cyl" cx="850" cy="820" rx="40" ry="10"/>
     <text class="small" x="850" y="850">TOS / BOS</text>
   </g>
   <g>
+    <rect x="920" y="768" width="80" height="52" fill="#ffffff"/>
+    <line class="cyl" x1="920" y1="768" x2="920" y2="820"/>
+    <line class="cyl" x1="1000" y1="768" x2="1000" y2="820"/>
     <ellipse class="cyl" cx="960" cy="768" rx="40" ry="10"/>
-    <path class="cyl" d="M920 768 L920 820 A40 10 0 0 1 1000 820 L1000 768"/>
+    <ellipse class="cyl" cx="960" cy="820" rx="40" ry="10"/>
     <text class="small" x="960" y="850">GCS / Azure Blob</text>
   </g>
   <g>
+    <rect x="1030" y="768" width="80" height="52" fill="#ffffff"/>
+    <line class="cyl" x1="1030" y1="768" x2="1030" y2="820"/>
+    <line class="cyl" x1="1110" y1="768" x2="1110" y2="820"/>
     <ellipse class="cyl" cx="1070" cy="768" rx="40" ry="10"/>
-    <path class="cyl" d="M1030 768 L1030 820 A40 10 0 0 1 1110 820 L1110 768"/>
+    <ellipse class="cyl" cx="1070" cy="820" rx="40" ry="10"/>
     <text class="small" x="1070" y="850">MinIO / Ceph RGW</text>
   </g>
 </svg>
