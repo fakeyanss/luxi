@@ -489,7 +489,7 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 | 命令 | 覆盖 |
 | --- | --- |
 | `go test ./...` / `go test -race ./...` | 全部单元与集成测试，含竞态 |
-| `make compat` | AWS SDK Go v2 `s3.Client` 黑盒打 `httptest` 上的真实 luxi handler：桶/对象生命周期、用户元数据、Range、条件头、V1+V2 列举、CopyObject、DeleteObjects、multipart 全流程、presigned PUT/GET |
+| `make compat` | HTTP 层 e2e 测试（`test/e2e/`）：AWS SDK Go v2 `s3.Client` 黑盒打真实 luxi handler，完整 SigV4；覆盖桶/对象生命周期、用户元数据、Range、条件头、V1+V2 列举、CopyObject、DeleteObjects、multipart 全流程、presigned PUT/GET |
 | `make e2e` / `make e2e-nfs` | 拉起真实进程，curl 覆盖 healthz、metrics、建桶、列举、Put/Get/Range、CopyObject、Multipart、删对象、删桶 |
 | `make e2e-backends` | 通用 S3 代理 / WebDAV 后端集成测试 |
 | `make e2e-providers` | 8 类 provider 构造器 + `httptest` 线协议断言（OSS/COS/TOS/BOS/Azure/GCS/MinIO 的签名头与请求路径，并确认非 S3 provider 不带 `x-amz-*`）+ `native` 内存驱动单测 + 配置/装配测试 |
