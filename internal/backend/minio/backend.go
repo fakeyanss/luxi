@@ -19,13 +19,13 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
-// Driver implements native.Driver for MinIO.
-type Driver struct {
+// driver maps the MinIO SDK onto the primitive operations consumed by native.Adapt.
+type driver struct {
 	client *sdk.Client
 }
 
 // New builds a MinIO client with the backend's own static V4 credentials.
-func New(o native.Options) (*native.Backend, error) {
+func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("minio: access_key and secret_key are required")
 	}
@@ -59,12 +59,12 @@ func New(o native.Options) (*native.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return native.New(&Driver{client: client}), nil
+	return native.Adapt(&driver{client: client}), nil
 }
 
-func (d *Driver) Name() string { return "minio" }
+func (d *driver) Name() string { return "minio" }
 
-func (d *Driver) Capability() contracts.Capability {
+func (d *driver) Capability() contracts.Capability {
 	return contracts.Capability{
 		CreateBucket:  true,
 		DeleteBucket:  true,
@@ -74,7 +74,7 @@ func (d *Driver) Capability() contracts.Capability {
 	}
 }
 
-func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
+func (d *driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	out, err := d.client.ListBuckets(ctx)
 	if err != nil {
 		return nil, mapErr(err, native.OpOther)
@@ -86,11 +86,11 @@ func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	return res, nil
 }
 
-func (d *Driver) CreateBucket(ctx context.Context, bucket string) error {
+func (d *driver) CreateBucket(ctx context.Context, bucket string) error {
 	return mapErr(d.client.MakeBucket(ctx, bucket, sdk.MakeBucketOptions{}), native.OpCreateBucket)
 }
 
-func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
+func (d *driver) HeadBucket(ctx context.Context, bucket string) error {
 	ok, err := d.client.BucketExists(ctx, bucket)
 	if err != nil {
 		return mapErr(err, native.OpBucket)
@@ -101,11 +101,11 @@ func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
 	return nil
 }
 
-func (d *Driver) DeleteBucket(ctx context.Context, bucket string) error {
+func (d *driver) DeleteBucket(ctx context.Context, bucket string) error {
 	return mapErr(d.client.RemoveBucket(ctx, bucket), native.OpDeleteBucket)
 }
 
-func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
+func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
 	opts := sdk.ListObjectsOptions{
 		Prefix:    req.Prefix,
 		MaxKeys:   clampMaxKeys(req.MaxKeys),
@@ -153,7 +153,7 @@ func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsReque
 	return res, nil
 }
 
-func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
+func (d *driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
 	info, err := d.client.StatObject(ctx, bucket, key, sdk.StatObjectOptions{})
 	if err != nil {
 		return contracts.ObjectInfo{}, mapErr(err, native.OpObject)
@@ -161,7 +161,7 @@ func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.
 	return objectInfo(key, info), nil
 }
 
-func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
+func (d *driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
 	opt := sdk.GetObjectOptions{}
 	contentRange := ""
 	if spec := req.Range; spec != nil {
@@ -196,7 +196,7 @@ func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contract
 	return contracts.GetObjectResult{Info: info, Body: obj, ContentRange: contentRange}, nil
 }
 
-func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+func (d *driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
 	size := opts.ContentLength
 	if size <= 0 {
 		size = native.ReaderSize(body)
@@ -221,7 +221,7 @@ func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Read
 		opts.UserMeta, opts.StorageClass, out.Size, time.Now()), nil
 }
 
-func (d *Driver) DeleteObject(ctx context.Context, bucket, key string) error {
+func (d *driver) DeleteObject(ctx context.Context, bucket, key string) error {
 	return mapErr(d.client.RemoveObject(ctx, bucket, key, sdk.RemoveObjectOptions{}), native.OpObject)
 }
 
@@ -275,4 +275,4 @@ func mapErr(err error, op native.OpKind) error {
 	return native.MapStatus(err, http.StatusInternalServerError, "", op)
 }
 
-var _ native.Driver = (*Driver)(nil)
+// native.Adapt checks the private primitives contract at the call site in New.

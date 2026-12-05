@@ -1,11 +1,12 @@
-// Package native is the shared bridge between luxi's S3-facing StorageBackend
-// contract and the per-provider native-protocol drivers.
+// Package native adapts per-provider SDK wrappers to luxi's single public
+// backend contract, contracts.StorageBackend.
 //
-// Each driver talks to exactly one object store using that store's official Go
-// SDK and its own wire protocol (OSS, COS, TOS, BOS, GCS JSON API, Azure Blob
-// REST, MinIO S3). This package owns the S3 semantics that are independent of
-// the provider: capability negotiation, error normalization, and the
-// stateless multipart/copy emulation built on top of plain object operations.
+// There is deliberately no second backend interface here: primitives is a
+// private, in-package contract listing only the raw operations an SDK wrapper
+// must expose. Adapt wraps such a wrapper and supplies the S3 semantics shared
+// by every provider: capability negotiation, error normalization, and the
+// stateless multipart/copy emulation built on plain object operations.
+// Callers outside this package only ever see contracts.StorageBackend.
 package native
 
 import (
@@ -55,10 +56,10 @@ const (
 	OpObject
 )
 
-// Driver is the narrow native-protocol contract. Every provider implements
-// these eleven primitives with its official SDK; Backend maps them onto the
-// full StorageBackend interface.
-type Driver interface {
+// primitives is the private narrow contract implemented by each provider's
+// SDK wrapper. It is an implementation detail of Adapt, not a second backend
+// interface: these eleven operations cannot be derived generically.
+type primitives interface {
 	Name() string
 	Capability() contracts.Capability
 
@@ -74,45 +75,46 @@ type Driver interface {
 	DeleteObject(ctx context.Context, bucket, key string) error
 }
 
-// Backend adapts a native Driver to the full contracts.StorageBackend.
-type Backend struct {
-	d   Driver
+// adapter implements contracts.StorageBackend on top of primitives.
+type adapter struct {
+	p   primitives
 	cap contracts.Capability
 }
 
-// New wraps a driver. Copy, DeleteObjects and multipart are provided by this
-// package on top of the driver's plain object operations, so every native
-// provider gets the same S3 semantics without reimplementing them per SDK.
-func New(d Driver) *Backend {
-	if d == nil {
-		panic("native: nil driver")
+// Adapt wraps an SDK wrapper into the full contracts.StorageBackend.
+// Copy, DeleteObjects and multipart are derived here from plain object
+// operations, so every native provider gets identical S3 semantics without
+// reimplementing them per SDK.
+func Adapt(p primitives) contracts.StorageBackend {
+	if p == nil {
+		panic("native: nil primitives")
 	}
-	cap := d.Capability()
+	cap := p.Capability()
 	cap.Copy = true
 	cap.DeleteMulti = true
 	cap.Multipart = true
 	cap.PresignProxy = false
-	return &Backend{d: d, cap: cap}
+	return &adapter{p: p, cap: cap}
 }
 
-func (b *Backend) Capability() contracts.Capability { return b.cap }
+func (b *adapter) Capability() contracts.Capability { return b.cap }
 
-func (b *Backend) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
-	return b.d.ListBuckets(ctx)
+func (b *adapter) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
+	return b.p.ListBuckets(ctx)
 }
-func (b *Backend) CreateBucket(ctx context.Context, bucket string) error {
-	return b.d.CreateBucket(ctx, bucket)
+func (b *adapter) CreateBucket(ctx context.Context, bucket string) error {
+	return b.p.CreateBucket(ctx, bucket)
 }
-func (b *Backend) HeadBucket(ctx context.Context, bucket string) error {
-	return b.d.HeadBucket(ctx, bucket)
+func (b *adapter) HeadBucket(ctx context.Context, bucket string) error {
+	return b.p.HeadBucket(ctx, bucket)
 }
-func (b *Backend) DeleteBucket(ctx context.Context, bucket string) error {
-	return b.d.DeleteBucket(ctx, bucket)
+func (b *adapter) DeleteBucket(ctx context.Context, bucket string) error {
+	return b.p.DeleteBucket(ctx, bucket)
 }
 
 // ListObjects hides luxi's internal multipart staging area from clients.
-func (b *Backend) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
-	out, err := b.d.ListObjects(ctx, req)
+func (b *adapter) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
+	out, err := b.p.ListObjects(ctx, req)
 	if err != nil {
 		return out, err
 	}
@@ -121,25 +123,25 @@ func (b *Backend) ListObjects(ctx context.Context, req contracts.ListObjectsRequ
 	return out, nil
 }
 
-func (b *Backend) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
-	return b.d.HeadObject(ctx, bucket, key)
+func (b *adapter) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
+	return b.p.HeadObject(ctx, bucket, key)
 }
-func (b *Backend) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
-	return b.d.GetObject(ctx, bucket, key, req)
+func (b *adapter) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
+	return b.p.GetObject(ctx, bucket, key, req)
 }
-func (b *Backend) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
-	return b.d.PutObject(ctx, bucket, key, body, opts)
+func (b *adapter) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+	return b.p.PutObject(ctx, bucket, key, body, opts)
 }
-func (b *Backend) DeleteObject(ctx context.Context, bucket, key string) error {
-	return b.d.DeleteObject(ctx, bucket, key)
+func (b *adapter) DeleteObject(ctx context.Context, bucket, key string) error {
+	return b.p.DeleteObject(ctx, bucket, key)
 }
 
 // CopyObject performs a streaming copy. Conditions are enforced by the
 // provider's conditional GET, so a failed precondition never produces a
 // destination object. When ReplaceMetadata is false the source metadata is
 // carried over.
-func (b *Backend) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string, opts contracts.CopyObjectOptions) (contracts.ObjectInfo, error) {
-	src, err := b.d.GetObject(ctx, srcBucket, srcKey, contracts.GetObjectRequest{})
+func (b *adapter) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string, opts contracts.CopyObjectOptions) (contracts.ObjectInfo, error) {
+	src, err := b.p.GetObject(ctx, srcBucket, srcKey, contracts.GetObjectRequest{})
 	if err != nil {
 		return contracts.ObjectInfo{}, err
 	}
@@ -155,7 +157,7 @@ func (b *Backend) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, 
 		putOpts.StorageClass = ValueOr(src.Info.StorageClass, putOpts.StorageClass)
 		putOpts.ContentLength = src.Info.Size
 	}
-	return b.d.PutObject(ctx, dstBucket, dstKey, src.Body, putOpts)
+	return b.p.PutObject(ctx, dstBucket, dstKey, src.Body, putOpts)
 }
 
 // ---- Stateless multipart emulation ---------------------------------------
@@ -186,25 +188,25 @@ func NewUploadID() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func (b *Backend) CreateMultipartUpload(ctx context.Context, bucket, key string, opts contracts.PutObjectOptions) (contracts.MultipartUpload, error) {
+func (b *adapter) CreateMultipartUpload(ctx context.Context, bucket, key string, opts contracts.PutObjectOptions) (contracts.MultipartUpload, error) {
 	id, err := NewUploadID()
 	if err != nil {
 		return contracts.MultipartUpload{}, domain.MapError(err)
 	}
 	// A zero-length marker object carries the metadata the S3 client supplied
 	// at initiation, so CompleteMultipartUpload can restore it.
-	if _, err := b.d.PutObject(ctx, bucket, stagingMetaKey(id), strings.NewReader(""), opts); err != nil {
+	if _, err := b.p.PutObject(ctx, bucket, stagingMetaKey(id), strings.NewReader(""), opts); err != nil {
 		return contracts.MultipartUpload{}, err
 	}
 	return contracts.MultipartUpload{UploadID: id, Key: key, Initiated: time.Now()}, nil
 }
 
-func (b *Backend) UploadPart(ctx context.Context, bucket, key, uploadID string, partNumber int, body io.Reader) (contracts.Part, error) {
+func (b *adapter) UploadPart(ctx context.Context, bucket, key, uploadID string, partNumber int, body io.Reader) (contracts.Part, error) {
 	if err := validateUploadID(uploadID); err != nil {
 		return contracts.Part{}, err
 	}
 	opts := contracts.PutObjectOptions{ContentLength: ReaderSize(body)}
-	info, err := b.d.PutObject(ctx, bucket, stagingKey(uploadID, partNumber), body, opts)
+	info, err := b.p.PutObject(ctx, bucket, stagingKey(uploadID, partNumber), body, opts)
 	if err != nil {
 		return contracts.Part{}, err
 	}
@@ -216,7 +218,7 @@ func (b *Backend) UploadPart(ctx context.Context, bucket, key, uploadID string, 
 	}, nil
 }
 
-func (b *Backend) CompleteMultipartUpload(ctx context.Context, bucket, key, uploadID string, parts []contracts.CompletePart) (contracts.ObjectInfo, error) {
+func (b *adapter) CompleteMultipartUpload(ctx context.Context, bucket, key, uploadID string, parts []contracts.CompletePart) (contracts.ObjectInfo, error) {
 	if err := validateUploadID(uploadID); err != nil {
 		return contracts.ObjectInfo{}, err
 	}
@@ -225,7 +227,7 @@ func (b *Backend) CompleteMultipartUpload(ctx context.Context, bucket, key, uplo
 	}
 
 	meta := contracts.PutObjectOptions{}
-	if info, err := b.d.HeadObject(ctx, bucket, stagingMetaKey(uploadID)); err == nil {
+	if info, err := b.p.HeadObject(ctx, bucket, stagingMetaKey(uploadID)); err == nil {
 		meta.ContentType = info.ContentType
 		meta.UserMeta = CloneMeta(info.UserMeta)
 		meta.StorageClass = info.StorageClass
@@ -234,7 +236,7 @@ func (b *Backend) CompleteMultipartUpload(ctx context.Context, bucket, key, uplo
 	readers := make([]io.Reader, 0, len(parts))
 	closers := make([]io.Closer, 0, len(parts))
 	for _, p := range parts {
-		res, err := b.d.GetObject(ctx, bucket, stagingKey(uploadID, p.PartNumber), contracts.GetObjectRequest{})
+		res, err := b.p.GetObject(ctx, bucket, stagingKey(uploadID, p.PartNumber), contracts.GetObjectRequest{})
 		if err != nil {
 			closeAll(closers)
 			return contracts.ObjectInfo{}, err
@@ -243,7 +245,7 @@ func (b *Backend) CompleteMultipartUpload(ctx context.Context, bucket, key, uplo
 		closers = append(closers, res.Body)
 	}
 	body := &multiReadCloser{Reader: io.MultiReader(readers...), closers: closers}
-	info, err := b.d.PutObject(ctx, bucket, key, body, meta)
+	info, err := b.p.PutObject(ctx, bucket, key, body, meta)
 	_ = body.Close()
 	if err != nil {
 		return contracts.ObjectInfo{}, err
@@ -254,7 +256,7 @@ func (b *Backend) CompleteMultipartUpload(ctx context.Context, bucket, key, uplo
 	return info, nil
 }
 
-func (b *Backend) AbortMultipartUpload(ctx context.Context, bucket, key, uploadID string) error {
+func (b *adapter) AbortMultipartUpload(ctx context.Context, bucket, key, uploadID string) error {
 	if err := validateUploadID(uploadID); err != nil {
 		return err
 	}
@@ -262,12 +264,12 @@ func (b *Backend) AbortMultipartUpload(ctx context.Context, bucket, key, uploadI
 	return nil
 }
 
-func (b *Backend) ListParts(ctx context.Context, bucket, key, uploadID string) (contracts.ListPartsResult, error) {
+func (b *adapter) ListParts(ctx context.Context, bucket, key, uploadID string) (contracts.ListPartsResult, error) {
 	if err := validateUploadID(uploadID); err != nil {
 		return contracts.ListPartsResult{}, err
 	}
 	req := contracts.ListObjectsRequest{Bucket: bucket, Prefix: stagingPrefix + uploadID + "/", MaxKeys: 1000}
-	res, err := b.d.ListObjects(ctx, req)
+	res, err := b.p.ListObjects(ctx, req)
 	if err != nil {
 		return contracts.ListPartsResult{}, err
 	}
@@ -287,8 +289,8 @@ func (b *Backend) ListParts(ctx context.Context, bucket, key, uploadID string) (
 	return result, nil
 }
 
-func (b *Backend) ListMultipartUploads(ctx context.Context, bucket string) ([]contracts.MultipartUpload, error) {
-	res, err := b.d.ListObjects(ctx, contracts.ListObjectsRequest{
+func (b *adapter) ListMultipartUploads(ctx context.Context, bucket string) ([]contracts.MultipartUpload, error) {
+	res, err := b.p.ListObjects(ctx, contracts.ListObjectsRequest{
 		Bucket: bucket, Prefix: stagingPrefix, Delimiter: "/", MaxKeys: 1000,
 	})
 	if err != nil {
@@ -307,13 +309,13 @@ func (b *Backend) ListMultipartUploads(ctx context.Context, bucket string) ([]co
 	return uploads, nil
 }
 
-func (b *Backend) cleanupUpload(ctx context.Context, bucket, uploadID string, parts []contracts.CompletePart) {
+func (b *adapter) cleanupUpload(ctx context.Context, bucket, uploadID string, parts []contracts.CompletePart) {
 	seen := make(map[int]bool, len(parts))
 	for _, p := range parts {
 		seen[p.PartNumber] = true
-		_ = b.d.DeleteObject(ctx, bucket, stagingKey(uploadID, p.PartNumber))
+		_ = b.p.DeleteObject(ctx, bucket, stagingKey(uploadID, p.PartNumber))
 	}
-	res, err := b.d.ListObjects(ctx, contracts.ListObjectsRequest{
+	res, err := b.p.ListObjects(ctx, contracts.ListObjectsRequest{
 		Bucket: bucket, Prefix: stagingPrefix + uploadID + "/", MaxKeys: 1000,
 	})
 	if err != nil {
@@ -323,7 +325,7 @@ func (b *Backend) cleanupUpload(ctx context.Context, bucket, uploadID string, pa
 		if n, ok := parsePartNumber(o.Key, uploadID); ok && seen[n] {
 			continue
 		}
-		_ = b.d.DeleteObject(ctx, bucket, o.Key)
+		_ = b.p.DeleteObject(ctx, bucket, o.Key)
 	}
 }
 
@@ -485,7 +487,7 @@ func CheckConditions(info contracts.ObjectInfo, ifMatch, ifNoneMatch string,
 }
 
 // MapStatus converts a provider error into a normalized S3 error. code is the
-// provider's own error code, status the HTTP status. Backend detail is never
+// provider's own error code, status the HTTP status. Provider detail is never
 // included in the client-facing message.
 func MapStatus(err error, status int, code string, op OpKind) *domain.S3Error {
 	if err == nil {
@@ -539,4 +541,4 @@ func MapStatus(err error, status int, code string, op OpKind) *domain.S3Error {
 	return serr
 }
 
-var _ contracts.StorageBackend = (*Backend)(nil)
+var _ contracts.StorageBackend = (*adapter)(nil)

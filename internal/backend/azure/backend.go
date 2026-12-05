@@ -21,13 +21,13 @@ import (
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
-// Driver implements native.Driver for Azure Blob Storage.
-type Driver struct {
+// driver maps the Azure Blob SDK onto the primitive operations consumed by native.Adapt.
+type driver struct {
 	client *azblob.Client
 }
 
 // New builds an Azure Blob client with an account Shared Key credential.
-func New(o native.Options) (*native.Backend, error) {
+func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.AccountName == "" || o.AccountKey == "" {
 		return nil, errors.New("azure: account_name and account_key are required")
 	}
@@ -54,12 +54,12 @@ func New(o native.Options) (*native.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return native.New(&Driver{client: client}), nil
+	return native.Adapt(&driver{client: client}), nil
 }
 
-func (d *Driver) Name() string { return "azure" }
+func (d *driver) Name() string { return "azure" }
 
-func (d *Driver) Capability() contracts.Capability {
+func (d *driver) Capability() contracts.Capability {
 	return contracts.Capability{
 		CreateBucket:  true,
 		DeleteBucket:  true,
@@ -69,11 +69,11 @@ func (d *Driver) Capability() contracts.Capability {
 	}
 }
 
-func (d *Driver) container(bucket string) *container.Client {
+func (d *driver) container(bucket string) *container.Client {
 	return d.client.ServiceClient().NewContainerClient(bucket)
 }
 
-func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
+func (d *driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	pager := d.client.NewListContainersPager(nil)
 	res := make([]contracts.Bucket, 0)
 	for pager.More() {
@@ -95,22 +95,22 @@ func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	return res, nil
 }
 
-func (d *Driver) CreateBucket(ctx context.Context, bucket string) error {
+func (d *driver) CreateBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.CreateContainer(ctx, bucket, nil)
 	return mapErr(err, native.OpCreateBucket)
 }
 
-func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
+func (d *driver) HeadBucket(ctx context.Context, bucket string) error {
 	_, err := d.container(bucket).GetProperties(ctx, nil)
 	return mapErr(err, native.OpBucket)
 }
 
-func (d *Driver) DeleteBucket(ctx context.Context, bucket string) error {
+func (d *driver) DeleteBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.DeleteContainer(ctx, bucket, nil)
 	return mapErr(err, native.OpDeleteBucket)
 }
 
-func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
+func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
 	max := int32(clampMaxKeys(req.MaxKeys))
 	marker := ""
 	if req.ContinuationToken != "" {
@@ -206,7 +206,7 @@ func listedObject(b *container.BlobItem) contracts.Object {
 	return o
 }
 
-func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
+func (d *driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
 	resp, err := d.container(bucket).NewBlobClient(key).GetProperties(ctx, nil)
 	if err != nil {
 		return contracts.ObjectInfo{}, mapErr(err, native.OpObject)
@@ -214,7 +214,7 @@ func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.
 	return infoFromProps(key, resp), nil
 }
 
-func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
+func (d *driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
 	bc := d.container(bucket).NewBlobClient(key)
 	opt := &blob.DownloadStreamOptions{}
 	if spec := req.Range; spec != nil {
@@ -249,7 +249,7 @@ func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contract
 	}, nil
 }
 
-func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+func (d *driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
 	uopt := &azblob.UploadStreamOptions{}
 	headers := &blob.HTTPHeaders{}
 	if opts.ContentType != "" {
@@ -285,7 +285,7 @@ func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Read
 		opts.UserMeta, opts.StorageClass, opts.ContentLength, time.Now()), nil
 }
 
-func (d *Driver) DeleteObject(ctx context.Context, bucket, key string) error {
+func (d *driver) DeleteObject(ctx context.Context, bucket, key string) error {
 	_, err := d.client.DeleteBlob(ctx, bucket, key, nil)
 	return mapErr(err, native.OpObject)
 }
@@ -370,4 +370,4 @@ func mapErr(err error, op native.OpKind) error {
 	return native.MapStatus(err, 0, "", op)
 }
 
-var _ native.Driver = (*Driver)(nil)
+// native.Adapt checks the private primitives contract at the call site in New.

@@ -18,14 +18,14 @@ import (
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
-// Driver implements native.Driver for Baidu BOS.
-type Driver struct {
+// driver maps the Baidu BOS SDK onto the primitive operations consumed by native.Adapt.
+type driver struct {
 	client *bos.Client
 }
 
 // New builds a BOS client with the backend's own static credentials and
 // path-style addressing (which also works with IP-based private endpoints).
-func New(o native.Options) (*native.Backend, error) {
+func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("bos: access_key and secret_key are required")
 	}
@@ -42,12 +42,12 @@ func New(o native.Options) (*native.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return native.New(&Driver{client: client}), nil
+	return native.Adapt(&driver{client: client}), nil
 }
 
-func (d *Driver) Name() string { return "bos" }
+func (d *driver) Name() string { return "bos" }
 
-func (d *Driver) Capability() contracts.Capability {
+func (d *driver) Capability() contracts.Capability {
 	return contracts.Capability{
 		CreateBucket:  true,
 		DeleteBucket:  true,
@@ -57,7 +57,7 @@ func (d *Driver) Capability() contracts.Capability {
 	}
 }
 
-func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
+func (d *driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	out, err := d.client.ListBuckets()
 	if err != nil {
 		return nil, mapErr(err, native.OpOther)
@@ -70,20 +70,20 @@ func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	return res, nil
 }
 
-func (d *Driver) CreateBucket(ctx context.Context, bucket string) error {
+func (d *driver) CreateBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.PutBucket(bucket)
 	return mapErr(err, native.OpCreateBucket)
 }
 
-func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
+func (d *driver) HeadBucket(ctx context.Context, bucket string) error {
 	return mapErr(d.client.HeadBucket(bucket), native.OpBucket)
 }
 
-func (d *Driver) DeleteBucket(ctx context.Context, bucket string) error {
+func (d *driver) DeleteBucket(ctx context.Context, bucket string) error {
 	return mapErr(d.client.DeleteBucket(bucket), native.OpDeleteBucket)
 }
 
-func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
+func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
 	args := &api.ListObjectsArgs{
 		Prefix:    req.Prefix,
 		Delimiter: req.Delimiter,
@@ -120,7 +120,7 @@ func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsReque
 	return res, nil
 }
 
-func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
+func (d *driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
 	out, err := d.client.GetObjectMeta(bucket, key)
 	if err != nil {
 		return contracts.ObjectInfo{}, mapErr(err, native.OpObject)
@@ -128,7 +128,7 @@ func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.
 	return objectInfo(key, out.ObjectMeta), nil
 }
 
-func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
+func (d *driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
 	ranges, err := d.rangesFor(bucket, key, req.Range)
 	if err != nil {
 		return contracts.GetObjectResult{}, err
@@ -146,7 +146,7 @@ func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contract
 
 // rangesFor converts the normalized S3 range into BOS's int64 variadic form.
 // A suffix range needs the object size, so it is resolved with a HEAD first.
-func (d *Driver) rangesFor(bucket, key string, spec *contracts.RangeSpec) ([]int64, error) {
+func (d *driver) rangesFor(bucket, key string, spec *contracts.RangeSpec) ([]int64, error) {
 	if spec == nil {
 		return nil, nil
 	}
@@ -167,7 +167,7 @@ func (d *Driver) rangesFor(bucket, key string, spec *contracts.RangeSpec) ([]int
 	return []int64{spec.Start, spec.End}, nil
 }
 
-func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+func (d *driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
 	size := opts.ContentLength
 	if size <= 0 {
 		size = native.ReaderSize(body)
@@ -191,7 +191,7 @@ func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Read
 		opts.UserMeta, opts.StorageClass, size, time.Now()), nil
 }
 
-func (d *Driver) DeleteObject(ctx context.Context, bucket, key string) error {
+func (d *driver) DeleteObject(ctx context.Context, bucket, key string) error {
 	return mapErr(d.client.DeleteObject(bucket, key), native.OpObject)
 }
 
@@ -223,4 +223,4 @@ func mapErr(err error, op native.OpKind) error {
 	return native.MapStatus(err, 0, "", op)
 }
 
-var _ native.Driver = (*Driver)(nil)
+// native.Adapt checks the private primitives contract at the call site in New.

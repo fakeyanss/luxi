@@ -18,7 +18,7 @@ import (
 )
 
 // New builds an RGW backend. It returns the S3-native backend directly rather
-// than wrapping it in native.Backend, since multipart, copy and conditional
+// than wrapping it in the native adapter, since multipart, copy and conditional
 // semantics are implemented natively by the upstream S3 protocol.
 func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.Endpoint == "" {
