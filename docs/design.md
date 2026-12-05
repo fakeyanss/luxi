@@ -405,21 +405,9 @@ providers: { <name>: { type, endpoint, region, access_key, secret_key, ... } }  
 
 > **诚实的例外**：MinIO 与 Ceph RGW 的对象层原生协议本身就是 S3，因此这两类仍走 SigV4，而不是伪装成别的协议。RADOS 是 Ceph 集群内部协议，不是对象存储 API，不作为网关后端协议。除此之外的 6 类 provider 请求都不携带 `x-amz-*` 头，已由线协议测试断言。
 
-修订后的分层（v0.1 图的后端层展开）：
+修订后的分层与两段信任链（v0.1 图的后端层展开，信任链已并入同一张图）：
 
-```mermaid
-flowchart TB
-    C["S3 客户端"] --> A["api 协议层<br/>路由 · XML · 错误码 · req-id · 访问日志"]
-    A --> U["auth<br/>SigV4(header / presigned) · aws-chunked"]
-    U --> N["routing<br/>mount 优先 + 单后端动态区"]
-    N --> K["contracts.StorageBackend<br/>capability 能力协商"]
-    K --> P["providers 注册表 → native 适配层<br/>能力补齐 · 错误归一化 · 无状态 multipart"]
-    P --> SDK["8 类官方 SDK 驱动<br/>OSS / COS / TOS / BOS / GCS / Azure / MinIO / Ceph"]
-    K --> L["local<br/>原生目录 + .luxi_meta"]
-    K --> F["nfs<br/>FS 布局 + 挂载校验 + 重试"]
-    K --> S["通用 S3 后端<br/>AWS SDK v2 重签"]
-    K --> W["WebDAV"]
-```
+![luxi 分层架构与两段信任链](images/luxi-layered-architecture.svg)
 
 `providers` 只做 `type → 官方 SDK 驱动` 的构造：每个 provider 的 `New` 直接接收 `config.ProviderSpec`，不存在第二份配置结构；`native` 把各家 SDK 收敛成同一份 `StorageBackend` 契约，其 `primitives` / `adapter` 都是包内私有实现。协议层仍然不认得后端，后端仍然不认得 HTTP。
 

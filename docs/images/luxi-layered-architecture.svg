@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 920" width="1280" height="920">
+  <defs>
+    <style>
+      .label  { font: 600 22px "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif; fill: #1f3a5f; }
+      .title  { font: 600 15px "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif; fill: #33445f; text-anchor: middle; }
+      .txt    { font: 14px "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif; fill: #243247; text-anchor: middle; dominant-baseline: middle; }
+      .small  { font: 12px "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif; fill: #5b6b82; text-anchor: middle; dominant-baseline: middle; }
+      .note   { font: 11px "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif; fill: #5b6b82; text-anchor: middle; }
+      .access { fill: #e8f0ff; stroke: #5f83c8; stroke-width: 2; }
+      .app    { fill: #fff1d2; stroke: #d9a94a; stroke-width: 2; }
+      .domain { fill: #f3e7ff; stroke: #9c7ac8; stroke-width: 2; }
+      .infra  { fill: #dde5f5; stroke: #7286bd; stroke-width: 2; }
+      .sub-access { fill: #f7faff; stroke: #5f83c8; stroke-width: 1.5; }
+      .sub-app    { fill: #fff9e8; stroke: #d9a94a; stroke-width: 1.5; }
+      .sub-domain { fill: #faf4ff; stroke: #9c7ac8; stroke-width: 1.5; }
+      .sub-infra  { fill: #eef2fb; stroke: #7286bd; stroke-width: 1.5; }
+      .box    { fill: #ffffff; stroke: #b9c6dc; stroke-width: 1.5; }
+      .cyl    { fill: #ffffff; stroke: #7286bd; stroke-width: 1.5; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="920" fill="#ffffff"/>
+
+  <!-- 接入层 -->
+  <rect class="access" x="20" y="24" width="1240" height="150" rx="14"/>
+  <text class="label" x="30" y="105">接入层</text>
+  <rect class="sub-access" x="140" y="42" width="1100" height="42" rx="8"/>
+  <text class="txt" x="690" y="63">S3 协议入口 · path-style</text>
+  <rect class="sub-access" x="140" y="98" width="1100" height="62" rx="10"/>
+  <text class="title" x="690" y="116">S3 客户端</text>
+  <rect class="box" x="160" y="126" width="250" height="26" rx="7"/><text class="small" x="285" y="139">AWS SDK / CLI</text>
+  <rect class="box" x="430" y="126" width="250" height="26" rx="7"/><text class="small" x="555" y="139">mc / rclone</text>
+  <rect class="box" x="700" y="126" width="250" height="26" rx="7"/><text class="small" x="825" y="139">自研应用</text>
+  <rect class="box" x="970" y="126" width="250" height="26" rx="7"/><text class="small" x="1095" y="139">Presigned URL</text>
+
+  <!-- 应用层 -->
+  <rect class="app" x="20" y="194" width="1240" height="230" rx="14"/>
+  <text class="label" x="30" y="315">应用层</text>
+  <rect class="sub-app" x="140" y="214" width="610" height="192" rx="10"/>
+  <text class="title" x="445" y="236">luxi 网关</text>
+  <rect class="box" x="158" y="252" width="180" height="52" rx="8"/><text class="txt" x="248" y="270"><tspan x="248">api</tspan><tspan x="248" dy="18">协议层</tspan></text>
+  <rect class="box" x="353" y="252" width="180" height="52" rx="8"/><text class="txt" x="443" y="270"><tspan x="443">auth</tspan><tspan x="443" dy="18">SigV4</tspan></text>
+  <rect class="box" x="548" y="252" width="180" height="52" rx="8"/><text class="txt" x="638" y="270"><tspan x="638">routing</tspan><tspan x="638" dy="18">路由</tspan></text>
+  <rect class="box" x="158" y="314" width="277" height="52" rx="8"/><text class="txt" x="296" y="332"><tspan x="296">contracts.StorageBackend</tspan><tspan x="296" dy="18">能力协商</tspan></text>
+  <rect class="box" x="450" y="314" width="277" height="52" rx="8"/><text class="txt" x="588" y="332"><tspan x="588">observability</tspan><tspan x="588" dy="18">访问日志 / metrics</tspan></text>
+
+  <rect class="sub-app" x="770" y="214" width="470" height="192" rx="10"/>
+  <text class="title" x="1005" y="236">两段信任链</text>
+  <rect class="box" x="790" y="254" width="430" height="52" rx="8"/>
+  <text class="txt" x="1005" y="280">① 客户端 → luxi：用 luxi AK/SK 验签</text>
+  <rect class="box" x="790" y="314" width="430" height="52" rx="8"/>
+  <text class="txt" x="1005" y="340">② luxi → 后端：用后端 AK/SK 重签</text>
+  <text class="note" x="1005" y="382"><tspan x="1005">Authorization / Host / x-amz-date 等一律丢弃</tspan><tspan x="1005" dy="16">仅透传 Content-Type / Range / x-amz-meta-* 等业务语义头</tspan></text>
+
+  <!-- 领域层 -->
+  <rect class="domain" x="20" y="444" width="1240" height="230" rx="14"/>
+  <text class="label" x="30" y="565">领域层</text>
+  <rect class="sub-domain" x="140" y="464" width="340" height="192" rx="10"/>
+  <text class="title" x="310" y="486">后端契约与解析</text>
+  <rect class="box" x="160" y="502" width="150" height="52" rx="8"/><text class="small" x="235" y="528">StorageBackend</text>
+  <rect class="box" x="320" y="502" width="150" height="52" rx="8"/><text class="small" x="395" y="528">capability</text>
+  <rect class="box" x="160" y="562" width="150" height="52" rx="8"/><text class="small" x="235" y="588">providers 注册表</text>
+  <rect class="box" x="320" y="562" width="150" height="52" rx="8"/><text class="small" x="395" y="588">native 适配</text>
+
+  <rect class="sub-domain" x="500" y="464" width="330" height="192" rx="10"/>
+  <text class="title" x="665" y="486">文件系统类后端</text>
+  <rect class="box" x="520" y="502" width="290" height="40" rx="8"/><text class="small" x="665" y="522">local · 原生目录 + .luxi_meta</text>
+  <rect class="box" x="520" y="548" width="290" height="40" rx="8"/><text class="small" x="665" y="568">nfs · 挂载校验 + 有界重试</text>
+  <rect class="box" x="520" y="594" width="290" height="40" rx="8"/><text class="small" x="665" y="614">webdav · MKCOL / PROPFIND</text>
+
+  <rect class="sub-domain" x="850" y="464" width="390" height="192" rx="10"/>
+  <text class="title" x="1045" y="486">对象存储类后端</text>
+  <rect class="box" x="870" y="500" width="350" height="32" rx="8"/><text class="small" x="1045" y="516">通用 S3 · 上游重签</text>
+  <rect class="box" x="870" y="536" width="350" height="32" rx="8"/><text class="small" x="1045" y="552">OSS / COS / TOS / BOS · 原生签名</text>
+  <rect class="box" x="870" y="572" width="350" height="32" rx="8"/><text class="small" x="1045" y="588">GCS / Azure Blob · 官方 SDK</text>
+  <rect class="box" x="870" y="608" width="350" height="32" rx="8"/><text class="small" x="1045" y="624">MinIO / Ceph RGW · S3 对象层</text>
+
+  <!-- 基建层 -->
+  <rect class="infra" x="20" y="694" width="1240" height="202" rx="14"/>
+  <text class="label" x="30" y="800">基建层</text>
+  <rect class="sub-infra" x="140" y="714" width="520" height="162" rx="10"/>
+  <text class="title" x="400" y="736">本地 / 网络存储</text>
+  <rect class="box" x="160" y="752" width="480" height="32" rx="8"/><text class="small" x="400" y="768">本地文件系统（原生目录布局）</text>
+  <rect class="box" x="160" y="794" width="480" height="32" rx="8"/><text class="small" x="400" y="810">NFS 服务器（共享挂载）</text>
+  <rect class="box" x="160" y="836" width="480" height="32" rx="8"/><text class="small" x="400" y="852">WebDAV 服务（MKCOL / PUT / PROPFIND）</text>
+
+  <rect class="sub-infra" x="680" y="714" width="560" height="162" rx="10"/>
+  <text class="title" x="960" y="736">对象存储服务</text>
+  <g>
+    <ellipse class="cyl" cx="740" cy="768" rx="40" ry="10"/>
+    <path class="cyl" d="M700 768 L700 820 A40 10 0 0 1 780 820 L780 768"/>
+    <text class="small" x="740" y="850">OSS / COS</text>
+  </g>
+  <g>
+    <ellipse class="cyl" cx="850" cy="768" rx="40" ry="10"/>
+    <path class="cyl" d="M810 768 L810 820 A40 10 0 0 1 890 820 L890 768"/>
+    <text class="small" x="850" y="850">TOS / BOS</text>
+  </g>
+  <g>
+    <ellipse class="cyl" cx="960" cy="768" rx="40" ry="10"/>
+    <path class="cyl" d="M920 768 L920 820 A40 10 0 0 1 1000 820 L1000 768"/>
+    <text class="small" x="960" y="850">GCS / Azure Blob</text>
+  </g>
+  <g>
+    <ellipse class="cyl" cx="1070" cy="768" rx="40" ry="10"/>
+    <path class="cyl" d="M1030 768 L1030 820 A40 10 0 0 1 1110 820 L1110 768"/>
+    <text class="small" x="1070" y="850">MinIO / Ceph RGW</text>
+  </g>
+</svg>
