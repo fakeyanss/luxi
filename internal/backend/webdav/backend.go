@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 const (
@@ -120,33 +119,33 @@ func (b *Backend) resourceURL(bucket, key string) string {
 
 // validateBucket accepts both client-facing bucket names and mount targets,
 // which may be a path to an existing WebDAV collection.
-func validateBucket(bucket string) *domain.S3Error {
+func validateBucket(bucket string) *contracts.S3Error {
 	if bucket == "" {
-		return domain.InvalidBucketName(bucket)
+		return contracts.InvalidBucketName(bucket)
 	}
 	// Client-facing bucket names follow S3 rules. Mount targets may be a path
 	// to an existing WebDAV collection, so validate each path segment instead.
 	if !strings.Contains(bucket, "/") {
-		if err := domain.ValidateBucketName(bucket); err != nil {
-			return domain.MapError(err)
+		if err := contracts.ValidateBucketName(bucket); err != nil {
+			return contracts.MapError(err)
 		}
 		return nil
 	}
 	for _, seg := range strings.Split(strings.Trim(bucket, "/"), "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return domain.InvalidBucketName(bucket)
+			return contracts.InvalidBucketName(bucket)
 		}
 	}
 	return nil
 }
 
-func validateKey(key string) *domain.S3Error {
+func validateKey(key string) *contracts.S3Error {
 	if key == "" {
-		return domain.InvalidArgument("object key must not be empty")
+		return contracts.InvalidArgument("object key must not be empty")
 	}
 	for _, seg := range strings.Split(key, "/") {
 		if seg == "." || seg == ".." {
-			return domain.InvalidArgument("object key contains an invalid path segment")
+			return contracts.InvalidArgument("object key contains an invalid path segment")
 		}
 	}
 	return nil
@@ -154,10 +153,10 @@ func validateKey(key string) *domain.S3Error {
 
 // --- HTTP helpers ----------------------------------------------------------
 
-func (b *Backend) newRequest(ctx context.Context, method, url string, body io.Reader) (*http.Request, *domain.S3Error) {
+func (b *Backend) newRequest(ctx context.Context, method, url string, body io.Reader) (*http.Request, *contracts.S3Error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		return nil, domain.InternalError(internalMessage)
+		return nil, contracts.InternalError(internalMessage)
 	}
 	if b.username != "" {
 		req.SetBasicAuth(b.username, b.password)
@@ -167,10 +166,10 @@ func (b *Backend) newRequest(ctx context.Context, method, url string, body io.Re
 
 // do performs a request and returns a successful response. An error response
 // body is always discarded: upstream details must never reach the client.
-func (b *Backend) do(req *http.Request, op opKind, resource string) (*http.Response, *domain.S3Error) {
+func (b *Backend) do(req *http.Request, op opKind, resource string) (*http.Response, *contracts.S3Error) {
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return nil, domain.InternalError(internalMessage)
+		return nil, contracts.InternalError(internalMessage)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return resp, nil
@@ -180,42 +179,42 @@ func (b *Backend) do(req *http.Request, op opKind, resource string) (*http.Respo
 }
 
 // mapStatus converts an upstream HTTP status into a normalized S3 error.
-func mapStatus(op opKind, status int, resource string) *domain.S3Error {
+func mapStatus(op opKind, status int, resource string) *contracts.S3Error {
 	switch status {
 	case http.StatusNotFound:
 		if op == opBucket || op == opCreateBucket || op == opDeleteBucket {
-			return domain.NoSuchBucket(resource)
+			return contracts.NoSuchBucket(resource)
 		}
-		return domain.NoSuchKey(resource)
+		return contracts.NoSuchKey(resource)
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return domain.AccessDenied("access to the requested resource is denied")
+		return contracts.AccessDenied("access to the requested resource is denied")
 	case http.StatusConflict:
 		switch op {
 		case opCreateBucket:
-			return domain.BucketAlreadyExists(resource)
+			return contracts.BucketAlreadyExists(resource)
 		case opDeleteBucket:
-			return domain.BucketNotEmpty(resource)
+			return contracts.BucketNotEmpty(resource)
 		default:
-			return domain.NewS3Error("InvalidRequest", "the request conflicts with the current state of the resource", http.StatusConflict)
+			return contracts.NewS3Error("InvalidRequest", "the request conflicts with the current state of the resource", http.StatusConflict)
 		}
 	case http.StatusMethodNotAllowed:
 		// MKCOL on an existing collection is how WebDAV reports a duplicate.
 		if op == opCreateBucket {
-			return domain.BucketAlreadyExists(resource)
+			return contracts.BucketAlreadyExists(resource)
 		}
-		return domain.NotImplemented("the requested operation is not supported by the WebDAV server")
+		return contracts.NotImplemented("the requested operation is not supported by the WebDAV server")
 	case http.StatusNotImplemented:
-		return domain.NotImplemented("the requested operation is not supported by the WebDAV server")
+		return contracts.NotImplemented("the requested operation is not supported by the WebDAV server")
 	default:
-		return domain.InternalError(internalMessage)
+		return contracts.InternalError(internalMessage)
 	}
 }
 
-func (b *Backend) propfind(ctx context.Context, bucket, key, depth string, op opKind, resource string) ([]davResponse, *domain.S3Error) {
+func (b *Backend) propfind(ctx context.Context, bucket, key, depth string, op opKind, resource string) ([]davResponse, *contracts.S3Error) {
 	return b.propfindURL(ctx, b.resourceURL(bucket, key), depth, op, resource)
 }
 
-func (b *Backend) propfindURL(ctx context.Context, url, depth string, op opKind, resource string) ([]davResponse, *domain.S3Error) {
+func (b *Backend) propfindURL(ctx context.Context, url, depth string, op opKind, resource string) ([]davResponse, *contracts.S3Error) {
 	// net/http has no constant for WebDAV's PROPFIND method.
 	req, serr := b.newRequest(ctx, "PROPFIND", url, strings.NewReader(propfindBody))
 	if serr != nil {
@@ -230,7 +229,7 @@ func (b *Backend) propfindURL(ctx context.Context, url, depth string, op opKind,
 	defer resp.Body.Close()
 	var ms multistatus
 	if err := xml.NewDecoder(resp.Body).Decode(&ms); err != nil && !errors.Is(err, io.EOF) {
-		return nil, domain.InternalError(internalMessage)
+		return nil, contracts.InternalError(internalMessage)
 	}
 	return ms.Responses, nil
 }
@@ -396,7 +395,7 @@ func (b *Backend) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 		if !ok || rel == "" || strings.Contains(rel, "/") {
 			continue
 		}
-		if domain.ValidateBucketName(rel) != nil {
+		if contracts.ValidateBucketName(rel) != nil {
 			continue
 		}
 		out = append(out, contracts.Bucket{
@@ -436,7 +435,7 @@ func (b *Backend) HeadBucket(ctx context.Context, bucket string) error {
 			return nil
 		}
 	}
-	return domain.NoSuchBucket(bucket)
+	return contracts.NoSuchBucket(bucket)
 }
 
 func (b *Backend) DeleteBucket(ctx context.Context, bucket string) error {
@@ -458,7 +457,7 @@ func (b *Backend) DeleteBucket(ctx context.Context, bucket string) error {
 			continue
 		}
 		if _, inside := relativeTo(p, base); inside {
-			return domain.BucketNotEmpty(bucket)
+			return contracts.BucketNotEmpty(bucket)
 		}
 	}
 	req, serr := b.newRequest(ctx, "DELETE", url, http.NoBody)
@@ -479,7 +478,7 @@ func (b *Backend) ListObjects(ctx context.Context, req contracts.ListObjectsRequ
 		return contracts.ListObjectsResult{}, serr
 	}
 	if req.Delimiter != "" {
-		return contracts.ListObjectsResult{}, domain.NotImplemented("the WebDAV backend does not support delimiters")
+		return contracts.ListObjectsResult{}, contracts.NotImplemented("the WebDAV backend does not support delimiters")
 	}
 	url := b.resourceURL(req.Bucket, "")
 	responses, serr := b.propfind(ctx, req.Bucket, "", "1", opObject, req.Bucket)
@@ -533,7 +532,7 @@ func (b *Backend) ListObjects(ctx context.Context, req contracts.ListObjectsRequ
 	if req.ContinuationToken != "" {
 		decoded, err := base64.URLEncoding.DecodeString(req.ContinuationToken)
 		if err != nil {
-			return contracts.ListObjectsResult{}, domain.InvalidArgument("invalid continuation token")
+			return contracts.ListObjectsResult{}, contracts.InvalidArgument("invalid continuation token")
 		}
 		startAfter = string(decoded)
 	}
@@ -584,7 +583,7 @@ func (b *Backend) GetObject(ctx context.Context, bucket, key string, req contrac
 	}
 	if req.Range != nil || req.IfMatch != "" || req.IfNoneMatch != "" ||
 		req.IfModifiedSince != nil || req.IfUnmodifiedSince != nil {
-		return contracts.GetObjectResult{}, domain.NotImplemented("the WebDAV backend does not support range or conditional requests")
+		return contracts.GetObjectResult{}, contracts.NotImplemented("the WebDAV backend does not support range or conditional requests")
 	}
 	request, serr := b.newRequest(ctx, "GET", b.resourceURL(bucket, key), nil)
 	if serr != nil {
@@ -673,29 +672,29 @@ func (b *Backend) DeleteObject(ctx context.Context, bucket, key string) error {
 // --- Unsupported operations -----------------------------------------------
 
 func (b *Backend) CopyObject(_ context.Context, _, _, _, _ string, _ contracts.CopyObjectOptions) (contracts.ObjectInfo, error) {
-	return contracts.ObjectInfo{}, domain.NotImplemented("the WebDAV backend does not support server-side copy")
+	return contracts.ObjectInfo{}, contracts.NotImplemented("the WebDAV backend does not support server-side copy")
 }
 
 func (b *Backend) CreateMultipartUpload(_ context.Context, _, _ string, _ contracts.PutObjectOptions) (contracts.MultipartUpload, error) {
-	return contracts.MultipartUpload{}, domain.NotImplemented("the WebDAV backend does not support multipart uploads")
+	return contracts.MultipartUpload{}, contracts.NotImplemented("the WebDAV backend does not support multipart uploads")
 }
 
 func (b *Backend) UploadPart(_ context.Context, _, _, _ string, _ int, _ io.Reader) (contracts.Part, error) {
-	return contracts.Part{}, domain.NotImplemented("the WebDAV backend does not support multipart uploads")
+	return contracts.Part{}, contracts.NotImplemented("the WebDAV backend does not support multipart uploads")
 }
 
 func (b *Backend) CompleteMultipartUpload(_ context.Context, _, _, _ string, _ []contracts.CompletePart) (contracts.ObjectInfo, error) {
-	return contracts.ObjectInfo{}, domain.NotImplemented("the WebDAV backend does not support multipart uploads")
+	return contracts.ObjectInfo{}, contracts.NotImplemented("the WebDAV backend does not support multipart uploads")
 }
 
 func (b *Backend) AbortMultipartUpload(_ context.Context, _, _, _ string) error {
-	return domain.NotImplemented("the WebDAV backend does not support multipart uploads")
+	return contracts.NotImplemented("the WebDAV backend does not support multipart uploads")
 }
 
 func (b *Backend) ListParts(_ context.Context, _, _, _ string) (contracts.ListPartsResult, error) {
-	return contracts.ListPartsResult{}, domain.NotImplemented("the WebDAV backend does not support multipart uploads")
+	return contracts.ListPartsResult{}, contracts.NotImplemented("the WebDAV backend does not support multipart uploads")
 }
 
 func (b *Backend) ListMultipartUploads(_ context.Context, _ string) ([]contracts.MultipartUpload, error) {
-	return nil, domain.NotImplemented("the WebDAV backend does not support multipart uploads")
+	return nil, contracts.NotImplemented("the WebDAV backend does not support multipart uploads")
 }

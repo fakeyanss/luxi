@@ -97,7 +97,7 @@ var transient = []error{
 }
 
 // isTransient classifies an error without exposing its details to clients.
-// domain.S3Error keeps the original cause behind Unwrap for this purpose.
+// contracts.S3Error keeps the original cause behind Unwrap for this purpose.
 func isTransient(err error) bool {
 	if err == nil {
 		return false

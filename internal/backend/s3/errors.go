@@ -6,7 +6,7 @@ import (
 
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
-	"github.com/fakeyanss/luxi/internal/domain"
+	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
 // opKind disambiguates errors that carry only an HTTP status (for example a
@@ -26,12 +26,12 @@ const internalMessage = "we encountered an internal error, please try again"
 // mapError converts an upstream SDK error into a normalized domain error.
 // Upstream messages, request IDs and endpoints are deliberately discarded:
 // only a fixed whitelist of codes and messages crosses the layer boundary.
-func mapError(err error, op opKind) *domain.S3Error {
+func mapError(err error, op opKind) *contracts.S3Error {
 	if err == nil {
 		return nil
 	}
 
-	var s3err *domain.S3Error
+	var s3err *contracts.S3Error
 	if errors.As(err, &s3err) {
 		return s3err
 	}
@@ -64,23 +64,23 @@ func mapError(err error, op opKind) *domain.S3Error {
 	case "AccessDenied", "AllAccessDisabled":
 		return fixedError("AccessDenied", "Access to the requested resource is denied", http.StatusForbidden)
 	case "InvalidRange":
-		return domain.InvalidRange("The requested range is not satisfiable")
+		return contracts.InvalidRange("The requested range is not satisfiable")
 	case "PreconditionFailed":
-		return domain.PreconditionFailed("At least one of the pre-conditions you specified did not hold")
+		return contracts.PreconditionFailed("At least one of the pre-conditions you specified did not hold")
 	case "NotModified":
 		return fixedError("NotModified", "The resource was not modified", http.StatusNotModified)
 	case "NotImplemented", "MethodNotAllowed":
-		return domain.NotImplemented("The requested operation is not supported by the upstream service")
+		return contracts.NotImplemented("The requested operation is not supported by the upstream service")
 	case "InvalidArgument", "InvalidRequest", "InvalidPart", "InvalidPartOrder",
 		"InvalidCopySource", "MalformedXML", "EntityTooSmall", "EntityTooLarge":
-		return domain.InvalidArgument("The request was invalid")
+		return contracts.InvalidArgument("The request was invalid")
 	case "InternalError", "ServiceUnavailable", "SlowDown", "RequestTimeout", "OperationAborted":
-		return domain.InternalError(internalMessage)
+		return contracts.InternalError(internalMessage)
 	}
 
 	switch status {
 	case http.StatusBadRequest:
-		return domain.InvalidArgument("The request was invalid")
+		return contracts.InvalidArgument("The request was invalid")
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return fixedError("AccessDenied", "Access to the requested resource is denied", http.StatusForbidden)
 	case http.StatusNotFound:
@@ -88,18 +88,18 @@ func mapError(err error, op opKind) *domain.S3Error {
 	case http.StatusNotModified:
 		return fixedError("NotModified", "The resource was not modified", http.StatusNotModified)
 	case http.StatusPreconditionFailed:
-		return domain.PreconditionFailed("At least one of the pre-conditions you specified did not hold")
+		return contracts.PreconditionFailed("At least one of the pre-conditions you specified did not hold")
 	case http.StatusRequestedRangeNotSatisfiable:
-		return domain.InvalidRange("The requested range is not satisfiable")
+		return contracts.InvalidRange("The requested range is not satisfiable")
 	case http.StatusConflict:
 		return conflict(op)
 	case http.StatusMethodNotAllowed, http.StatusNotImplemented:
-		return domain.NotImplemented("The requested operation is not supported by the upstream service")
+		return contracts.NotImplemented("The requested operation is not supported by the upstream service")
 	}
-	return domain.InternalError(internalMessage)
+	return contracts.InternalError(internalMessage)
 }
 
-func notFound(op opKind) *domain.S3Error {
+func notFound(op opKind) *contracts.S3Error {
 	switch op {
 	case opOther, opBucket, opCreateBucket, opDeleteBucket:
 		return fixedError("NoSuchBucket", "The specified bucket does not exist", http.StatusNotFound)
@@ -108,7 +108,7 @@ func notFound(op opKind) *domain.S3Error {
 	}
 }
 
-func conflict(op opKind) *domain.S3Error {
+func conflict(op opKind) *contracts.S3Error {
 	switch op {
 	case opCreateBucket:
 		return fixedError("BucketAlreadyExists", "The requested bucket name is not available", http.StatusConflict)
@@ -119,6 +119,6 @@ func conflict(op opKind) *domain.S3Error {
 	}
 }
 
-func fixedError(code, message string, status int) *domain.S3Error {
-	return domain.NewS3Error(code, message, status)
+func fixedError(code, message string, status int) *contracts.S3Error {
+	return contracts.NewS3Error(code, message, status)
 }

@@ -1,13 +1,12 @@
-// Package namespace translates a protocol bucket name into a concrete backend
+// Package routing translates a protocol bucket name into a concrete backend
 // target. Static mounts win; the dynamic area is the fallback.
-package namespace
+package routing
 
 import (
 	"context"
 	"sort"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 // Mount is a resolved static mount. Bucket is the backend-side bucket name,
@@ -27,7 +26,7 @@ type Dynamic struct {
 	AllowDeleteBucket bool
 }
 
-// Target is the result of namespace resolution.
+// Target is the result of routing resolution.
 type Target struct {
 	Backend           contracts.StorageBackend
 	BackendName       string
@@ -53,9 +52,9 @@ func New(mounts []Mount, dynamic *Dynamic) *Resolver {
 }
 
 // Resolve maps a bucket name to a backend target.
-func (r *Resolver) Resolve(bucket string) (Target, *domain.S3Error) {
-	if err := domain.ValidateBucketName(bucket); err != nil {
-		return Target{}, domain.InvalidBucketName(bucket)
+func (r *Resolver) Resolve(bucket string) (Target, *contracts.S3Error) {
+	if err := contracts.ValidateBucketName(bucket); err != nil {
+		return Target{}, contracts.InvalidBucketName(bucket)
 	}
 	if m, ok := r.mounts[bucket]; ok {
 		return Target{
@@ -74,36 +73,36 @@ func (r *Resolver) Resolve(bucket string) (Target, *domain.S3Error) {
 			AllowDeleteBucket: r.dynamic.AllowDeleteBucket,
 		}, nil
 	}
-	return Target{}, domain.NoSuchBucket(bucket)
+	return Target{}, contracts.NoSuchBucket(bucket)
 }
 
 // ResolveForWrite additionally enforces read-only mounts as AccessDenied
 // (permission, not a missing capability, so 403 rather than 501).
-func (r *Resolver) ResolveForWrite(bucket string) (Target, *domain.S3Error) {
+func (r *Resolver) ResolveForWrite(bucket string) (Target, *contracts.S3Error) {
 	target, serr := r.Resolve(bucket)
 	if serr != nil {
 		return target, serr
 	}
 	if target.ReadOnly {
-		return target, domain.AccessDenied("the target bucket is mounted read-only")
+		return target, contracts.AccessDenied("the target bucket is mounted read-only")
 	}
 	return target, nil
 }
 
 // ResolveForBucketOperation handles CreateBucket/DeleteBucket, which must not
 // shadow a static mount.
-func (r *Resolver) ResolveForBucketOperation(bucket string, creating bool) (Target, *domain.S3Error) {
-	if err := domain.ValidateBucketName(bucket); err != nil {
-		return Target{}, domain.InvalidBucketName(bucket)
+func (r *Resolver) ResolveForBucketOperation(bucket string, creating bool) (Target, *contracts.S3Error) {
+	if err := contracts.ValidateBucketName(bucket); err != nil {
+		return Target{}, contracts.InvalidBucketName(bucket)
 	}
 	if _, ok := r.mounts[bucket]; ok {
-		return Target{}, domain.BucketAlreadyExists(bucket)
+		return Target{}, contracts.BucketAlreadyExists(bucket)
 	}
 	if r.dynamic == nil {
-		return Target{}, domain.NoSuchBucket(bucket)
+		return Target{}, contracts.NoSuchBucket(bucket)
 	}
 	if !creating && !r.dynamic.AllowDeleteBucket {
-		return Target{}, domain.AccessDenied("dynamic bucket deletion is disabled")
+		return Target{}, contracts.AccessDenied("dynamic bucket deletion is disabled")
 	}
 	return Target{
 		Backend:           r.dynamic.Backend,
@@ -127,7 +126,7 @@ func (r *Resolver) BucketNames(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		for _, b := range buckets {
-			if domain.ValidateBucketName(b.Name) == nil {
+			if contracts.ValidateBucketName(b.Name) == nil {
 				set[b.Name] = struct{}{}
 			}
 		}

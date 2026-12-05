@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 // Stateless multipart emulation.
@@ -44,7 +43,7 @@ func NewUploadID() (string, error) {
 func (b *adapter) CreateMultipartUpload(ctx context.Context, bucket, key string, opts contracts.PutObjectOptions) (contracts.MultipartUpload, error) {
 	id, err := NewUploadID()
 	if err != nil {
-		return contracts.MultipartUpload{}, domain.MapError(err)
+		return contracts.MultipartUpload{}, contracts.MapError(err)
 	}
 	// A zero-length marker object carries the metadata the S3 client supplied
 	// at initiation, so CompleteMultipartUpload can restore it.
@@ -76,7 +75,7 @@ func (b *adapter) CompleteMultipartUpload(ctx context.Context, bucket, key, uplo
 		return contracts.ObjectInfo{}, err
 	}
 	if len(parts) == 0 {
-		return contracts.ObjectInfo{}, domain.InvalidArgument("CompleteMultipartUpload requires at least one part")
+		return contracts.ObjectInfo{}, contracts.InvalidArgument("CompleteMultipartUpload requires at least one part")
 	}
 
 	meta := contracts.PutObjectOptions{}
@@ -184,10 +183,10 @@ func (b *adapter) cleanupUpload(ctx context.Context, bucket, uploadID string, pa
 
 func validateUploadID(id string) error {
 	if len(id) != 32 {
-		return domain.NoSuchUpload("")
+		return contracts.NoSuchUpload("")
 	}
 	if _, err := hex.DecodeString(id); err != nil {
-		return domain.NoSuchUpload("")
+		return contracts.NoSuchUpload("")
 	}
 	return nil
 }

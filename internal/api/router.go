@@ -14,9 +14,9 @@ import (
 
 	"github.com/fakeyanss/luxi/internal/auth"
 	"github.com/fakeyanss/luxi/internal/config"
-	"github.com/fakeyanss/luxi/internal/domain"
-	"github.com/fakeyanss/luxi/internal/namespace"
+	"github.com/fakeyanss/luxi/internal/contracts"
 	"github.com/fakeyanss/luxi/internal/observability"
+	"github.com/fakeyanss/luxi/internal/routing"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 )
@@ -24,7 +24,7 @@ import (
 // Dependencies are the components the API layer needs.
 type Dependencies struct {
 	Config    *config.Config
-	Resolver  *namespace.Resolver
+	Resolver  *routing.Resolver
 	Auth      *auth.Verifier
 	AccessLog *observability.AccessLogger
 	Metrics   *observability.Metrics
@@ -89,7 +89,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if p := recover(); p != nil {
 			log.Error().Str("req_id", reqID).Str("panic", fmt.Sprint(p)).Str("stack", string(debug.Stack())).Msg("recovered panic in api")
 			if !rec.wrote {
-				writeError(rec, r, domain.InternalError("we encountered an internal error, please try again"))
+				writeError(rec, r, contracts.InternalError("we encountered an internal error, please try again"))
 			}
 		}
 		if deps.AccessLog != nil {
@@ -139,11 +139,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, state *requestState) *domain.S3Error {
+func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, state *requestState) *contracts.S3Error {
 	escaped := r.URL.EscapedPath()
 	if escaped == "" || escaped == "/" {
 		if r.Method != http.MethodGet {
-			return domain.NotImplemented("method is not supported on the service root")
+			return contracts.NotImplemented("method is not supported on the service root")
 		}
 		return h.listBuckets(w, r, state)
 	}
@@ -155,10 +155,10 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, state *reques
 	return h.handleObject(w, r, state, parts[0], parts[1])
 }
 
-func (h *Handler) resolve(bucket string, state *requestState, write bool) (namespace.Target, *domain.S3Error) {
+func (h *Handler) resolve(bucket string, state *requestState, write bool) (routing.Target, *contracts.S3Error) {
 	var (
-		target namespace.Target
-		serr   *domain.S3Error
+		target routing.Target
+		serr   *contracts.S3Error
 	)
 	if write {
 		target, serr = h.current().Resolver.ResolveForWrite(bucket)

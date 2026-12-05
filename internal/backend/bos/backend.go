@@ -15,6 +15,7 @@ import (
 	"github.com/baidubce/bce-sdk-go/services/bos"
 	"github.com/baidubce/bce-sdk-go/services/bos/api"
 	"github.com/fakeyanss/luxi/internal/backend/native"
+	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
@@ -25,7 +26,7 @@ type driver struct {
 
 // New builds a BOS client with the backend's own static credentials and
 // path-style addressing (which also works with IP-based private endpoints).
-func New(o native.Options) (contracts.StorageBackend, error) {
+func New(o config.ProviderSpec) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("bos: access_key and secret_key are required")
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/backend/native"
+	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 	sdk "github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -25,7 +26,7 @@ type driver struct {
 }
 
 // New builds a MinIO client with the backend's own static V4 credentials.
-func New(o native.Options) (contracts.StorageBackend, error) {
+func New(o config.ProviderSpec) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("minio: access_key and secret_key are required")
 	}

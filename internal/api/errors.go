@@ -6,14 +6,14 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/fakeyanss/luxi/internal/domain"
+	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
 func writeXML(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/xml")
 	raw, err := xml.Marshal(body)
 	if err != nil {
-		writeError(w, nil, domain.InternalError("failed to encode response"))
+		writeError(w, nil, contracts.InternalError("failed to encode response"))
 		return
 	}
 	w.WriteHeader(status)
@@ -27,7 +27,7 @@ func writeText(w http.ResponseWriter, status int, text string) {
 	_, _ = io.WriteString(w, text)
 }
 
-func writeError(w http.ResponseWriter, r *http.Request, serr *domain.S3Error) {
+func writeError(w http.ResponseWriter, r *http.Request, serr *contracts.S3Error) {
 	if serr == nil {
 		return
 	}
@@ -78,7 +78,7 @@ func (l *limitedReadCloser) Size() int64 { return l.size }
 
 func (l *limitedReadCloser) Read(p []byte) (int, error) {
 	if l.remaining <= 0 {
-		return 0, domain.NewS3Error("EntityTooLarge", fmt.Sprintf("request body exceeds %d bytes", l.max), http.StatusRequestEntityTooLarge)
+		return 0, contracts.NewS3Error("EntityTooLarge", fmt.Sprintf("request body exceeds %d bytes", l.max), http.StatusRequestEntityTooLarge)
 	}
 	if int64(len(p)) > l.remaining {
 		p = p[:l.remaining]

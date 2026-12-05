@@ -1,4 +1,4 @@
-package domain
+package contracts
 
 import "testing"
 

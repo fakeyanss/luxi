@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 var testModTime = time.Date(2024, 3, 5, 10, 30, 0, 0, time.UTC)
@@ -225,9 +224,9 @@ func assertS3Code(t *testing.T, err error, code string) {
 	if err == nil {
 		t.Fatalf("expected S3 error %q, got nil", code)
 	}
-	var serr *domain.S3Error
+	var serr *contracts.S3Error
 	if !errors.As(err, &serr) {
-		t.Fatalf("expected *domain.S3Error, got %T: %v", err, err)
+		t.Fatalf("expected *contracts.S3Error, got %T: %v", err, err)
 	}
 	if serr.Code != code {
 		t.Fatalf("expected error code %q, got %q (%v)", code, serr.Code, serr)

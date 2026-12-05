@@ -1,0 +1,281 @@
+package api
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/fakeyanss/luxi/internal/contracts"
+	"github.com/fakeyanss/luxi/internal/routing"
+)
+
+func (h *Handler) listBuckets(w http.ResponseWriter, r *http.Request, state *requestState) *contracts.S3Error {
+	names, err := h.current().Resolver.BucketNames(r.Context())
+	if err != nil {
+		return contracts.MapError(err)
+	}
+	state.backend = "routing"
+	visible := make([]bucketXML, 0, len(names))
+	for _, name := range names {
+		if !state.principal.CanAccessBucket(name) {
+			continue
+		}
+		visible = append(visible, bucketXML{Name: name, CreationDate: s3Time(time.Time{})})
+	}
+	writeXML(w, http.StatusOK, listBucketsXML{
+		Xmlns:   s3Namespace,
+		Owner:   ownerXML{ID: "luxi", DisplayName: "luxi"},
+		Buckets: visible,
+	})
+	return nil
+}
+
+func (h *Handler) handleBucket(w http.ResponseWriter, r *http.Request, state *requestState, escapedBucket string) *contracts.S3Error {
+	bucket, serr := decodeBucket(escapedBucket)
+	if serr != nil {
+		return serr
+	}
+	if serr := checkBucketAccess(bucket, state); serr != nil {
+		return serr
+	}
+	q := r.URL.Query()
+	if _, ok := q["uploads"]; ok && r.Method == http.MethodGet {
+		return h.listMultipartUploads(w, r, state, bucket)
+	}
+	if _, ok := q["delete"]; ok && r.Method == http.MethodPost {
+		return h.deleteObjects(w, r, state, bucket)
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		return h.listObjects(w, r, state, bucket)
+	case http.MethodHead:
+		target, serr := h.resolve(bucket, state, false)
+		if serr != nil {
+			return serr
+		}
+		if err := target.Backend.HeadBucket(r.Context(), bucket); err != nil {
+			return contracts.MapError(err)
+		}
+		w.WriteHeader(http.StatusOK)
+		return nil
+	case http.MethodPut:
+		target, serr := h.resolveForBucketOp(bucket, state, true)
+		if serr != nil {
+			return serr
+		}
+		if !target.Backend.Capability().CreateBucket {
+			return contracts.NotImplemented("CreateBucket is not supported by this backend")
+		}
+		if err := target.Backend.CreateBucket(r.Context(), bucket); err != nil {
+			return contracts.MapError(err)
+		}
+		w.WriteHeader(http.StatusOK)
+		return nil
+	case http.MethodDelete:
+		target, serr := h.resolveForBucketOp(bucket, state, false)
+		if serr != nil {
+			return serr
+		}
+		if !target.Backend.Capability().DeleteBucket {
+			return contracts.NotImplemented("DeleteBucket is not supported by this backend")
+		}
+		if err := target.Backend.DeleteBucket(r.Context(), bucket); err != nil {
+			return contracts.MapError(err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	default:
+		return contracts.NotImplemented("method is not supported on a bucket")
+	}
+}
+
+func usesListObjectsV2(q url.Values) bool {
+	return q.Get("list-type") == "2" || q.Has("continuation-token") || q.Has("start-after")
+}
+
+func (h *Handler) listObjects(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *contracts.S3Error {
+	if !usesListObjectsV2(r.URL.Query()) {
+		return h.listObjectsV1(w, r, state, bucket)
+	}
+	req, result, maxKeys, serr := h.collectListObjects(r, state, bucket, r.URL.Query())
+	if serr != nil {
+		return serr
+	}
+	contents, prefixes := listXMLEntries(result)
+	writeXML(w, http.StatusOK, listObjectsXML{
+		Xmlns:                 s3Namespace,
+		Name:                  bucket,
+		Prefix:                req.Prefix,
+		Delimiter:             req.Delimiter,
+		ContinuationToken:     req.ContinuationToken,
+		NextContinuationToken: result.NextContinuationToken,
+		StartAfter:            req.StartAfter,
+		KeyCount:              len(contents) + len(prefixes),
+		MaxKeys:               maxKeys,
+		IsTruncated:           result.IsTruncated,
+		EncodingType:          req.EncodingType,
+		Contents:              contents,
+		CommonPrefixes:        prefixes,
+	})
+	return nil
+}
+
+func (h *Handler) listObjectsV1(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *contracts.S3Error {
+	q := r.URL.Query()
+	req, result, maxKeys, serr := h.collectListObjects(r, state, bucket, q)
+	if serr != nil {
+		return serr
+	}
+	contents, prefixes := listXMLEntries(result)
+	nextMarker := ""
+	if result.IsTruncated {
+		nextMarker = lastListEntry(result)
+	}
+	writeXML(w, http.StatusOK, listObjectsV1XML{
+		Xmlns:          s3Namespace,
+		Name:           bucket,
+		Prefix:         req.Prefix,
+		Marker:         q.Get("marker"),
+		NextMarker:     nextMarker,
+		Delimiter:      req.Delimiter,
+		MaxKeys:        maxKeys,
+		IsTruncated:    result.IsTruncated,
+		EncodingType:   req.EncodingType,
+		Contents:       contents,
+		CommonPrefixes: prefixes,
+	})
+	return nil
+}
+
+func (h *Handler) collectListObjects(r *http.Request, state *requestState, bucket string, q url.Values) (contracts.ListObjectsRequest, contracts.ListObjectsResult, int, *contracts.S3Error) {
+	target, serr := h.resolve(bucket, state, false)
+	if serr != nil {
+		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, serr
+	}
+	delimiter := q.Get("delimiter")
+	if delimiter != "" && !target.Backend.Capability().ListDelimiter {
+		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, contracts.NotImplemented("delimiter listing is not supported by this backend")
+	}
+	maxKeys := 1000
+	if raw := q.Get("max-keys"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, contracts.InvalidArgument("max-keys must be a non-negative integer")
+		}
+		maxKeys = n
+	}
+	req := contracts.ListObjectsRequest{
+		Bucket:            bucket,
+		Prefix:            q.Get("prefix"),
+		Delimiter:         delimiter,
+		ContinuationToken: q.Get("continuation-token"),
+		StartAfter:        q.Get("start-after"),
+		MaxKeys:           maxKeys,
+		EncodingType:      q.Get("encoding-type"),
+	}
+	if !usesListObjectsV2(q) {
+		req.ContinuationToken = ""
+		req.StartAfter = q.Get("marker")
+	}
+	result, err := target.Backend.ListObjects(r.Context(), req)
+	if err != nil {
+		return req, contracts.ListObjectsResult{}, maxKeys, contracts.MapError(err)
+	}
+	return req, result, maxKeys, nil
+}
+
+func listXMLEntries(result contracts.ListObjectsResult) ([]objectXML, []prefixXML) {
+	contents := make([]objectXML, 0, len(result.Objects))
+	for _, obj := range result.Objects {
+		contents = append(contents, objectXML{
+			Key:          obj.Key,
+			LastModified: s3Time(obj.LastModified),
+			ETag:         obj.ETag,
+			Size:         obj.Size,
+			StorageClass: obj.StorageClass,
+			Owner:        ownerXML{ID: "luxi", DisplayName: "luxi"},
+		})
+	}
+	prefixes := make([]prefixXML, 0, len(result.CommonPrefixes))
+	for _, p := range result.CommonPrefixes {
+		prefixes = append(prefixes, prefixXML{Prefix: p})
+	}
+	return contents, prefixes
+}
+
+func lastListEntry(result contracts.ListObjectsResult) string {
+	if len(result.Objects) > 0 {
+		return result.Objects[len(result.Objects)-1].Key
+	}
+	if len(result.CommonPrefixes) > 0 {
+		return result.CommonPrefixes[len(result.CommonPrefixes)-1]
+	}
+	return ""
+}
+
+func (h *Handler) deleteObjects(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *contracts.S3Error {
+	target, serr := h.resolve(bucket, state, true)
+	if serr != nil {
+		return serr
+	}
+	if !target.Backend.Capability().DeleteMulti {
+		return contracts.NotImplemented("DeleteObjects is not supported by this backend")
+	}
+	var req deleteObjectsXML
+	if err := decodeXML(limitBody(r.Body, h.current().Config.Server.MaxBodySize), &req); err != nil {
+		return contracts.InvalidArgument("malformed DeleteObjects body")
+	}
+	result := deleteResultXML{Xmlns: s3Namespace}
+	for _, obj := range req.Objects {
+		key, err := contracts.ParseKey(obj.Key)
+		if err != nil {
+			result.Errors = append(result.Errors, struct {
+				Key     string `xml:"Key"`
+				Code    string `xml:"Code"`
+				Message string `xml:"Message"`
+			}{Key: obj.Key, Code: "InvalidArgument", Message: "invalid object key"})
+			continue
+		}
+		if err := target.Backend.DeleteObject(r.Context(), bucket, key); err != nil {
+			serr := contracts.MapError(err)
+			result.Errors = append(result.Errors, struct {
+				Key     string `xml:"Key"`
+				Code    string `xml:"Code"`
+				Message string `xml:"Message"`
+			}{Key: obj.Key, Code: serr.Code, Message: serr.Message})
+			continue
+		}
+		result.Deleted = append(result.Deleted, struct {
+			Key string `xml:"Key"`
+		}{Key: obj.Key})
+	}
+	writeXML(w, http.StatusOK, result)
+	return nil
+}
+
+func (h *Handler) resolveForBucketOp(bucket string, state *requestState, creating bool) (routing.Target, *contracts.S3Error) {
+	target, serr := h.current().Resolver.ResolveForBucketOperation(bucket, creating)
+	if serr != nil {
+		return target, serr
+	}
+	state.bucket = bucket
+	state.backend = target.BackendName
+	return target, nil
+}
+
+func decodeBucket(escaped string) (string, *contracts.S3Error) {
+	name, err := url.PathUnescape(escaped)
+	if err != nil || contracts.ValidateBucketName(name) != nil {
+		return "", contracts.InvalidBucketName(escaped)
+	}
+	return name, nil
+}
+
+func checkBucketAccess(bucket string, state *requestState) *contracts.S3Error {
+	if !state.principal.CanAccessBucket(bucket) {
+		return contracts.AccessDenied("access to the requested bucket is denied")
+	}
+	return nil
+}

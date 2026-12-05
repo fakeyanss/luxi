@@ -331,7 +331,7 @@ providers: { <name>: { type, endpoint, region, access_key, secret_key, ... } }  
 | M2 | presigned、批量删、ListObjectsV1、CopyObject | 浏览器直传走 presign 可用；`mc` 可用 |
 | M3 | webdav / nfs / s3 代理 | 三种后端各自 e2e 脚本通过 |
 | M4 | 可观测与运维化 | 指标可采集、配置可 reload |
-| 后续 | NFS 一等后端；8 类具名原生 provider；纯 Go 测试栈 | `make e2e-nfs` / `make e2e-providers` / `make compat` 通过 |
+| 后续 | NFS 一等后端；8 类具名原生 provider；纯 Go 测试栈 | `make test` / `go test -race ./...` / `make e2e-nfs` 通过 |
 
 > M0~M4 与后续项均已落地，里程碑状态与验收命令见 11.7。
 
@@ -411,7 +411,7 @@ providers: { <name>: { type, endpoint, region, access_key, secret_key, ... } }  
 flowchart TB
     C["S3 客户端"] --> A["api 协议层<br/>路由 · XML · 错误码 · req-id · 访问日志"]
     A --> U["auth<br/>SigV4(header / presigned) · aws-chunked"]
-    U --> N["namespace<br/>mount 优先 + 单后端动态区"]
+    U --> N["routing<br/>mount 优先 + 单后端动态区"]
     N --> K["contracts.StorageBackend<br/>capability 能力协商"]
     K --> P["providers 注册表 → native 适配层<br/>能力补齐 · 错误归一化 · 无状态 multipart"]
     P --> SDK["8 类官方 SDK 驱动<br/>OSS / COS / TOS / BOS / GCS / Azure / MinIO / Ceph"]
@@ -421,7 +421,7 @@ flowchart TB
     K --> W["WebDAV"]
 ```
 
-`providers` 只做 `type → 官方 SDK 驱动` 的构造与配置归一化；`native` 把各家 SDK 收敛成同一份 `StorageBackend` 契约。协议层仍然不认得后端，后端仍然不认得 HTTP。
+`providers` 只做 `type → 官方 SDK 驱动` 的构造：每个 provider 的 `New` 直接接收 `config.ProviderSpec`，不存在第二份配置结构；`native` 把各家 SDK 收敛成同一份 `StorageBackend` 契约，其 `primitives` / `adapter` 都是包内私有实现。协议层仍然不认得后端，后端仍然不认得 HTTP。
 
 ### 11.3 配置修订
 
@@ -488,11 +488,10 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 
 | 命令 | 覆盖 |
 | --- | --- |
-| `go test ./...` / `go test -race ./...` | 全部单元与集成测试，含竞态 |
-| `make compat` | HTTP 层 e2e 测试（`test/e2e/`）：AWS SDK Go v2 `s3.Client` 黑盒打真实 luxi handler，完整 SigV4；覆盖桶/对象生命周期、用户元数据、Range、条件头、V1+V2 列举、CopyObject、DeleteObjects、multipart 全流程、presigned PUT/GET |
+| `go test ./...` / `go test -race ./...` | 全部单元、集成与 HTTP 层 e2e 测试，含竞态；`make test` / `make all` 复用同一命令，不再拆出 `compat` / `e2e-backends` / `e2e-providers` 等子集目标 |
+| HTTP 层 e2e（`test/e2e/`） | AWS SDK Go v2 `s3.Client` 黑盒打真实 luxi handler，完整 SigV4；覆盖桶/对象生命周期、用户元数据、Range、条件头、V1+V2 列举、CopyObject、DeleteObjects、multipart 全流程、presigned PUT/GET |
 | `make e2e` / `make e2e-nfs` | 拉起真实进程，curl 覆盖 healthz、metrics、建桶、列举、Put/Get/Range、CopyObject、Multipart、删对象、删桶 |
-| `make e2e-backends` | 通用 S3 代理 / WebDAV 后端集成测试 |
-| `make e2e-providers` | 8 类 provider 构造器 + `httptest` 线协议断言（OSS/COS/TOS/BOS/Azure/GCS/MinIO 的签名头与请求路径，并确认非 S3 provider 不带 `x-amz-*`）+ `native` 内存驱动单测 + 配置/装配测试 |
+| provider 线协议测试 | 8 类 provider 构造器 + `httptest` 线协议断言（OSS/COS/TOS/BOS/Azure/GCS/MinIO 的签名头与请求路径，并确认非 S3 provider 不带 `x-amz-*`）+ `native` 内存驱动单测 + 配置/装配测试；都由 `go test ./...` 覆盖 |
 
 单元测试另覆盖 SigV4 官方向量、URI 编码与 query 排序、签名篡改拒绝、`aws-chunked` 验签、key↔path 互转、错误码映射、multipart staging 隐藏。
 
@@ -511,4 +510,16 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 
 ### 11.8 仍待办
 
-不改动第 1 节 "非目标" 清单。~~接入 CI 跑 `make all` + `make compat` + `make e2e-*`~~ → **已接入**：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 时跑 gofmt 检查、`make all`、`go test -race ./...` 以及 `make compat` / `e2e` / `e2e-nfs` / `e2e-backends` / `e2e-providers`。仍待办（工程层面的后续项，不是新功能承诺）：在具备凭证的环境做各厂商真实联调与 5GB 大文件实测；补装 AWS CLI / mc / rclone 做第三方客户端实测；按需评估 virtual-host-style 与多段 Range。
+不改动第 1 节 "非目标" 清单。~~接入 CI 跑 `make all` + `make compat` + `make e2e-*`~~ → **已接入**：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 时跑 gofmt 检查、`make all`（test + vet + build）、`go test -race ./...`、`make e2e` 与 `make e2e-nfs`。重复的 `compat` / `e2e-backends` / `e2e-providers` 目标已移除，它们本来就是 `go test ./...` 的子集。仍待办（工程层面的后续项，不是新功能承诺）：在具备凭证的环境做各厂商真实联调与 5GB 大文件实测；补装 AWS CLI / mc / rclone 做第三方客户端实测；按需评估 virtual-host-style 与多段 Range。
+
+### 11.9 模块收敛（结构修订，功能不变）
+
+包数量由 27 收敛到 24，消除的是重复概念与增量留下的碎片，不是能力：
+
+- `domain` 并入 `contracts`：S3Error、bucket/key 校验与 DTO、后端接口同属共享模型层；全项目只剩一个后端接口 `contracts.StorageBackend`。
+- `namespace` 改名为 `routing`：它做的是 bucket→backend 路由，不再是含混的"命名空间"。
+- `native.Options` 删除：provider 的 `New` 直接接收 `config.ProviderSpec`，不再逐字段复制配置；`OpKind` 移入 `native/errors.go`。
+- `internal/backend/ceph` 删除：RGW 的对象层原生协议就是 S3，改为 `providers.New` 中一个 `case "ceph"`，复用通用 S3 后端并强制 path-style。
+- 删除零引用代码：`pkg/routines` 与 `native.Options.ConnectionString`；`pkg/logger` 移入 `internal/logger`。
+- 测试目标收敛：只保留 `make test` / `make all`（`go test ./...`）与进程级 `make e2e` / `make e2e-nfs`；HTTP 层 e2e 与 provider 线协议断言仍在原位置，由 `go test ./...` 统一执行。
+- 大文件按职责拆分：`api/handlers.go` → bucket/object/multipart/common 四个文件；`local/backend.go` → backend/bucket/list/object/path 五个文件；`config/config.go` → config/validate/options 三个文件。纯代码移动，行为未变。

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 func newTestBackend(t *testing.T) *Backend {
@@ -118,7 +117,7 @@ func TestMultipartUpload(t *testing.T) {
 	if string(got) != "hello world" {
 		t.Fatalf("completed object = %q", got)
 	}
-	metaPath := filepath.Join(b.Root(), "test-bucket", domain.MetaDir, "big.bin", "meta.json")
+	metaPath := filepath.Join(b.Root(), "test-bucket", contracts.MetaDir, "big.bin", "meta.json")
 	if _, err := os.Stat(metaPath); err != nil {
 		t.Fatalf("expected mirrored meta at %s: %v", metaPath, err)
 	}
@@ -142,7 +141,7 @@ func TestSymlinkEscapeIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = b.PutObject(ctx, "test-bucket", "link/escape.txt", strings.NewReader("x"), contracts.PutObjectOptions{})
-	serr := domain.MapError(err)
+	serr := contracts.MapError(err)
 	if serr == nil || serr.Code != "AccessDenied" {
 		t.Fatalf("expected AccessDenied, got %v", err)
 	}

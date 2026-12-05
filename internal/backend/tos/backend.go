@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/backend/native"
+	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 	"github.com/volcengine/ve-tos-golang-sdk/v2/tos"
 	"github.com/volcengine/ve-tos-golang-sdk/v2/tos/enum"
@@ -24,7 +25,7 @@ type driver struct {
 // New builds a TOS client with the backend's own static credentials. An IP
 // endpoint (test or private deployment) automatically selects TOS path-style
 // addressing.
-func New(o native.Options) (contracts.StorageBackend, error) {
+func New(o config.ProviderSpec) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("tos: access_key and secret_key are required")
 	}

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 // memDriver is an in-memory primitives implementation used to exercise the shared S3
@@ -73,14 +72,14 @@ func (m *memDriver) ListObjects(_ context.Context, req contracts.ListObjectsRequ
 func (m *memDriver) HeadObject(_ context.Context, bucket, key string) (contracts.ObjectInfo, error) {
 	info, ok := m.meta[bucket+"/"+key]
 	if !ok {
-		return contracts.ObjectInfo{}, domain.NoSuchKey(key)
+		return contracts.ObjectInfo{}, contracts.NoSuchKey(key)
 	}
 	return info, nil
 }
 func (m *memDriver) GetObject(_ context.Context, bucket, key string, _ contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
 	data, ok := m.objects[bucket+"/"+key]
 	if !ok {
-		return contracts.GetObjectResult{}, domain.NoSuchKey(key)
+		return contracts.GetObjectResult{}, contracts.NoSuchKey(key)
 	}
 	info := m.meta[bucket+"/"+key]
 	return contracts.GetObjectResult{Info: info, Body: io.NopCloser(bytes.NewReader(data))}, nil

@@ -11,8 +11,8 @@ import (
 	"github.com/fakeyanss/luxi/internal/auth"
 	"github.com/fakeyanss/luxi/internal/backend/local"
 	"github.com/fakeyanss/luxi/internal/config"
-	"github.com/fakeyanss/luxi/internal/namespace"
 	"github.com/fakeyanss/luxi/internal/observability"
+	"github.com/fakeyanss/luxi/internal/routing"
 	"github.com/rs/zerolog"
 )
 
@@ -31,7 +31,7 @@ func newTestServerWith(t *testing.T, mutate func(*config.Config)) *httptest.Serv
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolver := namespace.New(nil, &namespace.Dynamic{Backend: backend, BackendName: "local"})
+	resolver := routing.New(nil, &routing.Dynamic{Backend: backend, BackendName: "local"})
 	deps := Dependencies{
 		Config:    cfg,
 		Resolver:  resolver,
