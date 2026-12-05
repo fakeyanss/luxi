@@ -56,35 +56,13 @@
 
 ## 2. 架构图
 
-### 分层
+### 分层与信任链
 
-```mermaid
-flowchart TB
-    C["S3 客户端"] --> A["api<br/>路由 · XML · 错误码 · req-id · 访问日志"]
-    A --> U["auth<br/>SigV4(header / presigned) · aws-chunked<br/>身份与 bucket 白名单"]
-    U --> N["routing<br/>bucket 到 backend/target 解析"]
-    N --> K["contracts.StorageBackend<br/>能力位 capability"]
-    K --> P["providers → native<br/>官方 Go SDK · 各家原生协议<br/>OSS / COS / TOS / BOS / GCS / Azure / MinIO / Ceph"]
-    K --> L["local<br/>原生目录 + .luxi_meta"]
-    K --> F["nfs<br/>FS 布局 + 挂载校验 + 重试"]
-    K --> S["通用 S3 后端<br/>AWS SDK v2 重签"]
-    K --> W["WebDAV<br/>MKCOL / PROPFIND / PUT"]
-```
+![luxi 分层架构与两段信任链](docs/images/luxi-layered-architecture.svg)
 
 协议层不认得后端，后端不认得 HTTP；中间由 `routing` 包把 `(bucket, key)` 翻译成 `(backend, target)`。全项目只有一个后端接口 `contracts.StorageBackend`（同时承载 S3Error 与 bucket/key 校验）；具名 provider 用官方 SDK 把各家原生协议收敛成同一份 `StorageBackend`，`native` 只是包内私有的共享适配实现。
 
-### 两段信任链
-
-```mermaid
-sequenceDiagram
-    participant C as S3 客户端
-    participant L as luxi
-    participant B as 存储后端
-    C->>L: ① 用 luxi 的 AK/SK 签名
-    L->>B: ② 用该后端的 AK/SK 重签
-```
-
-两段凭证完全独立。客户端的 `Authorization`、`Host`、`x-amz-date`、`x-amz-content-sha256`、`x-amz-security-token` 一律丢弃，只按业务语义透传 `Content-Type`、`Content-MD5`、`Range`、条件头、`x-amz-meta-*` 等。
+两段凭证完全独立：客户端用 luxi 的 AK/SK 签名，luxi 验签后按业务语义重建请求，再用该后端的 AK/SK 重签。客户端的 `Authorization`、`Host`、`x-amz-date`、`x-amz-content-sha256`、`x-amz-security-token` 一律丢弃，只按业务语义透传 `Content-Type`、`Content-MD5`、`Range`、条件头、`x-amz-meta-*` 等。
 
 ## 3. 快速开始
 
