@@ -56,13 +56,11 @@
 
 ## 2. 架构图
 
-### 分层与信任链
-
 ![luxi 分层架构与两段信任链](docs/images/luxi-layered-architecture.svg)
 
-协议层不认得后端，后端不认得 HTTP；中间由 `routing` 包把 `(bucket, key)` 翻译成 `(backend, target)`。全项目只有一个后端接口 `contracts.StorageBackend`（同时承载 S3Error 与 bucket/key 校验）；具名 provider 用官方 SDK 把各家原生协议收敛成同一份 `StorageBackend`，`native` 只是包内私有的共享适配实现。
+协议层与存储后端解耦：`api` 只处理 S3 协议语义，`routing` 将 `(bucket, key)` 解析为 `(backend, target)`，后端只实现 `contracts.StorageBackend`、不感知 HTTP。全项目唯一后端接口是 `contracts.StorageBackend`（同时承载 S3Error 与 bucket/key 校验）；具名 provider 用官方 SDK 把各家原生协议收敛到该接口，`native` 是包内私有的共享适配实现。
 
-两段凭证完全独立：客户端用 luxi 的 AK/SK 签名，luxi 验签后按业务语义重建请求，再用该后端的 AK/SK 重签。客户端的 `Authorization`、`Host`、`x-amz-date`、`x-amz-content-sha256`、`x-amz-security-token` 一律丢弃，只按业务语义透传 `Content-Type`、`Content-MD5`、`Range`、条件头、`x-amz-meta-*` 等。
+两段凭证隔离：客户端用 luxi AK/SK 验签，luxi 用后端 AK/SK 重签；客户端 `Authorization`、`Host`、`x-amz-date` 等签名头不透传，仅透传业务语义头（`Content-Type`、`Content-MD5`、`Range`、条件头、`x-amz-meta-*`）。
 
 ## 3. 快速开始
 
