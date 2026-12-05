@@ -465,7 +465,9 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 
 ### 11.5 `native` 共享适配层与无状态 multipart
 
-`native.Driver` 是窄契约，共 11 个方法：`Name()` / `Capability()` 两个元信息，加 9 个数据面原语（`ListBuckets`、`CreateBucket`、`HeadBucket`、`DeleteBucket`、`ListObjects`、`HeadObject`、`GetObject`、`PutObject`、`DeleteObject`）。每个 provider 只负责把自己的 SDK 调用映射到这 9 个原语；`native.Backend` 负责把原语补成完整的 `contracts.StorageBackend`：
+架构上**只有一个后端接口**：`contracts.StorageBackend`。local / nfs / s3 / webdav 与所有原生 provider 都直接实现它，协议层只认这一份契约。
+
+`native` 包内的 `primitives` 是**包内私有**的窄契约（11 个方法：`Name()` / `Capability()` 两个元信息，加 9 个数据面原语：`ListBuckets`、`CreateBucket`、`HeadBucket`、`DeleteBucket`、`ListObjects`、`HeadObject`、`GetObject`、`PutObject`、`DeleteObject`）。它不是第二个对外接口，只是 `native.Adapt(p primitives) contracts.StorageBackend` 的实现细节。每个 provider 包内的 `driver` 也是未导出类型，只负责把自己的 SDK 调用映射到这 9 个原语；`Adapt` 返回的适配器再把它们补成完整的 `contracts.StorageBackend`：
 
 * **能力补齐**：强制打开 `Copy`、`DeleteMulti`、`Multipart`（由普通对象操作仿真实现），关闭 `PresignProxy`。其余能力位由各驱动如实声明，不假装支持。
 * **错误归一化**：`MapStatus(err, status, code, op)` 把 `oss.ServiceError` / `cos.Error` / `tos.TosServerError` / `bce.BceServiceError` / `googleapi.Error` / `azcore.ResponseError` / `minio.ErrorResponse` / smithy 错误统一映射到 5.4 的 `S3Error` 表，不向客户端泄露后端细节。

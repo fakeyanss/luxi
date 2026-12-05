@@ -71,7 +71,7 @@ flowchart TB
     K --> W["WebDAV<br/>MKCOL / PROPFIND / PUT"]
 ```
 
-协议层不认得后端，后端不认得 HTTP；中间由 namespace 把 `(bucket, key)` 翻译成 `(backend, target)`。具名 provider 先经过 `native` 适配层，把各家 SDK 收敛成同一份 `StorageBackend` 契约。
+协议层不认得后端，后端不认得 HTTP；中间由 namespace 把 `(bucket, key)` 翻译成 `(backend, target)`。全项目只有一个后端接口 `contracts.StorageBackend`；具名 provider 先经过 `native` 内部适配层（私有 `primitives` 契约，不对外暴露），把各家 SDK 收敛成同一份 `StorageBackend`。
 
 ### 两段信任链
 

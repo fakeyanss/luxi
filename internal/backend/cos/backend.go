@@ -18,8 +18,8 @@ import (
 	sdk "github.com/tencentyun/cos-go-sdk-v5"
 )
 
-// Driver implements native.Driver for Tencent COS.
-type Driver struct {
+// driver maps the Tencent COS SDK onto the primitive operations consumed by native.Adapt.
+type driver struct {
 	serviceURL *url.URL
 	httpClient *http.Client
 	ak         string
@@ -30,7 +30,7 @@ type Driver struct {
 // New builds a COS client factory. The bucket is part of the COS virtual-host
 // domain, so a lightweight client is constructed per bucket instead of
 // mutating shared state.
-func New(o native.Options) (*native.Backend, error) {
+func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("cos: access_key and secret_key are required")
 	}
@@ -59,10 +59,10 @@ func New(o native.Options) (*native.Backend, error) {
 		hc.CheckRedirect = o.HTTPClient.CheckRedirect
 		hc.Jar = o.HTTPClient.Jar
 	}
-	return native.New(&Driver{serviceURL: su, httpClient: hc, ak: o.AccessKey, sk: o.SecretKey, token: o.SecurityToken}), nil
+	return native.Adapt(&driver{serviceURL: su, httpClient: hc, ak: o.AccessKey, sk: o.SecretKey, token: o.SecurityToken}), nil
 }
 
-func (d *Driver) client(bucket string) *sdk.Client {
+func (d *driver) client(bucket string) *sdk.Client {
 	bu := *d.serviceURL
 	bu.Host = bucket + "." + d.serviceURL.Host
 	bu.Path = ""
@@ -73,9 +73,9 @@ func (d *Driver) client(bucket string) *sdk.Client {
 	return c
 }
 
-func (d *Driver) Name() string { return "cos" }
+func (d *driver) Name() string { return "cos" }
 
-func (d *Driver) Capability() contracts.Capability {
+func (d *driver) Capability() contracts.Capability {
 	return contracts.Capability{
 		CreateBucket:  true,
 		DeleteBucket:  true,
@@ -85,7 +85,7 @@ func (d *Driver) Capability() contracts.Capability {
 	}
 }
 
-func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
+func (d *driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	c := sdk.NewClient(&sdk.BaseURL{ServiceURL: d.serviceURL}, d.httpClient)
 	c.DisableURLCheck()
 	out, _, err := c.Service.Get(ctx)
@@ -100,22 +100,22 @@ func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	return res, nil
 }
 
-func (d *Driver) CreateBucket(ctx context.Context, bucket string) error {
+func (d *driver) CreateBucket(ctx context.Context, bucket string) error {
 	_, err := d.client(bucket).Bucket.Put(ctx, nil)
 	return mapErr(err, native.OpCreateBucket)
 }
 
-func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
+func (d *driver) HeadBucket(ctx context.Context, bucket string) error {
 	_, err := d.client(bucket).Bucket.Head(ctx)
 	return mapErr(err, native.OpBucket)
 }
 
-func (d *Driver) DeleteBucket(ctx context.Context, bucket string) error {
+func (d *driver) DeleteBucket(ctx context.Context, bucket string) error {
 	_, err := d.client(bucket).Bucket.Delete(ctx)
 	return mapErr(err, native.OpDeleteBucket)
 }
 
-func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
+func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
 	opt := &sdk.BucketGetOptions{
 		Prefix:       req.Prefix,
 		Delimiter:    req.Delimiter,
@@ -151,7 +151,7 @@ func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsReque
 	return res, nil
 }
 
-func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
+func (d *driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
 	resp, err := d.client(bucket).Object.Head(ctx, key, nil)
 	if err != nil {
 		return contracts.ObjectInfo{}, mapErr(err, native.OpObject)
@@ -159,7 +159,7 @@ func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.
 	return objectInfo(key, resp.Header), nil
 }
 
-func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
+func (d *driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
 	opt := &sdk.ObjectGetOptions{}
 	if req.Range != nil {
 		opt.Range = native.FormatRange(req.Range)
@@ -175,7 +175,7 @@ func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contract
 	}, nil
 }
 
-func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+func (d *driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
 	hopt := &sdk.ObjectPutHeaderOptions{}
 	if opts.ContentType != "" {
 		hopt.ContentType = opts.ContentType
@@ -204,7 +204,7 @@ func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Read
 		opts.UserMeta, opts.StorageClass, opts.ContentLength, time.Now()), nil
 }
 
-func (d *Driver) DeleteObject(ctx context.Context, bucket, key string) error {
+func (d *driver) DeleteObject(ctx context.Context, bucket, key string) error {
 	_, err := d.client(bucket).Object.Delete(ctx, key)
 	return mapErr(err, native.OpObject)
 }
@@ -243,4 +243,4 @@ func mapErr(err error, op native.OpKind) error {
 	return native.MapStatus(err, 0, "", op)
 }
 
-var _ native.Driver = (*Driver)(nil)
+// native.Adapt checks the private primitives contract at the call site in New.
