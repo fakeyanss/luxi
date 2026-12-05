@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 920" width="1280" height="920">
+  <defs>
+    <style>
+      .label-en { font: 600 14px "Helvetica", Arial, sans-serif; fill: #1f3a5f; }
+      .title  { font: 600 15px "Helvetica", Arial, sans-serif; fill: #33445f; text-anchor: middle; }
+      .txt    { font: 14px "Helvetica", Arial, sans-serif; fill: #243247; text-anchor: middle; dominant-baseline: middle; }
+      .small  { font: 12px "Helvetica", Arial, sans-serif; fill: #5b6b82; text-anchor: middle; dominant-baseline: middle; }
+      .note   { font: 11px "Helvetica", Arial, sans-serif; fill: #5b6b82; text-anchor: middle; }
+      .access { fill: #e8f0ff; stroke: #5f83c8; stroke-width: 2; }
+      .app    { fill: #fff1d2; stroke: #d9a94a; stroke-width: 2; }
+      .domain { fill: #f3e7ff; stroke: #9c7ac8; stroke-width: 2; }
+      .infra  { fill: #dde5f5; stroke: #7286bd; stroke-width: 2; }
+      .sub-access { fill: #f7faff; stroke: #5f83c8; stroke-width: 1.5; }
+      .sub-app    { fill: #fff9e8; stroke: #d9a94a; stroke-width: 1.5; }
+      .sub-domain { fill: #faf4ff; stroke: #9c7ac8; stroke-width: 1.5; }
+      .sub-infra  { fill: #eef2fb; stroke: #7286bd; stroke-width: 1.5; }
+      .box    { fill: #ffffff; stroke: #b9c6dc; stroke-width: 1.5; }
+      .cyl    { fill: #ffffff; stroke: #7286bd; stroke-width: 1.5; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="920" fill="#ffffff"/>
+
+  <!-- Access Layer -->
+  <rect class="access" x="20" y="24" width="1240" height="150" rx="14"/>
+  <text class="label-en" x="30" y="92"><tspan x="30">Access</tspan><tspan x="30" dy="20">Layer</tspan></text>
+  <rect class="sub-access" x="140" y="42" width="1100" height="42" rx="8"/>
+  <text class="txt" x="690" y="63">S3 protocol entry · path-style</text>
+  <rect class="sub-access" x="140" y="98" width="1100" height="62" rx="10"/>
+  <text class="title" x="690" y="116">S3 Clients</text>
+  <rect class="box" x="160" y="126" width="250" height="26" rx="7"/><text class="small" x="285" y="139">AWS SDK / CLI</text>
+  <rect class="box" x="430" y="126" width="250" height="26" rx="7"/><text class="small" x="555" y="139">mc / rclone</text>
+  <rect class="box" x="700" y="126" width="250" height="26" rx="7"/><text class="small" x="825" y="139">Custom applications</text>
+  <rect class="box" x="970" y="126" width="250" height="26" rx="7"/><text class="small" x="1095" y="139">Presigned URL</text>
+
+  <!-- Application Layer -->
+  <rect class="app" x="20" y="194" width="1240" height="230" rx="14"/>
+  <text class="label-en" x="30" y="302"><tspan x="30">Application</tspan><tspan x="30" dy="20">Layer</tspan></text>
+  <rect class="sub-app" x="140" y="214" width="610" height="192" rx="10"/>
+  <text class="title" x="445" y="236">luxi Gateway</text>
+  <rect class="box" x="158" y="252" width="180" height="52" rx="8"/><text class="txt" x="248" y="270"><tspan x="248">api</tspan><tspan x="248" dy="18">Protocol</tspan></text>
+  <rect class="box" x="353" y="252" width="180" height="52" rx="8"/><text class="txt" x="443" y="270"><tspan x="443">auth</tspan><tspan x="443" dy="18">SigV4</tspan></text>
+  <rect class="box" x="548" y="252" width="180" height="52" rx="8"/><text class="txt" x="638" y="270"><tspan x="638">routing</tspan><tspan x="638" dy="18">Resolver</tspan></text>
+  <rect class="box" x="158" y="314" width="277" height="52" rx="8"/><text class="txt" x="296" y="332"><tspan x="296">contracts.StorageBackend</tspan><tspan x="296" dy="18">Capability negotiation</tspan></text>
+  <rect class="box" x="450" y="314" width="277" height="52" rx="8"/><text class="txt" x="588" y="332"><tspan x="588">observability</tspan><tspan x="588" dy="18">Access log / metrics</tspan></text>
+
+  <rect class="sub-app" x="770" y="214" width="470" height="192" rx="10"/>
+  <text class="title" x="1005" y="236">Two Trust Chains</text>
+  <rect class="box" x="790" y="254" width="430" height="52" rx="8"/>
+  <text class="txt" x="1005" y="280">① Client → luxi: verify with luxi AK/SK</text>
+  <rect class="box" x="790" y="314" width="430" height="52" rx="8"/>
+  <text class="txt" x="1005" y="340">② luxi → Backend: re-sign with backend AK/SK</text>
+  <text class="note" x="1005" y="382"><tspan x="1005">Signature headers (Authorization, Host, x-amz-date, ...) are dropped</tspan><tspan x="1005" dy="16">Only business-semantic headers are forwarded</tspan></text>
+
+  <!-- Domain Layer -->
+  <rect class="domain" x="20" y="444" width="1240" height="230" rx="14"/>
+  <text class="label-en" x="30" y="552"><tspan x="30">Domain</tspan><tspan x="30" dy="20">Layer</tspan></text>
+  <rect class="sub-domain" x="140" y="464" width="340" height="192" rx="10"/>
+  <text class="title" x="310" y="486">Contract &amp; Resolution</text>
+  <rect class="box" x="160" y="502" width="150" height="52" rx="8"/><text class="small" x="235" y="528">StorageBackend</text>
+  <rect class="box" x="320" y="502" width="150" height="52" rx="8"/><text class="small" x="395" y="528">capability</text>
+  <rect class="box" x="160" y="562" width="150" height="52" rx="8"/><text class="small" x="235" y="588">providers registry</text>
+  <rect class="box" x="320" y="562" width="150" height="52" rx="8"/><text class="small" x="395" y="588">native adapter</text>
+
+  <rect class="sub-domain" x="500" y="464" width="330" height="192" rx="10"/>
+  <text class="title" x="665" y="486">Filesystem Backends</text>
+  <rect class="box" x="520" y="502" width="290" height="40" rx="8"/><text class="small" x="665" y="522">local · native dir + .luxi_meta</text>
+  <rect class="box" x="520" y="548" width="290" height="40" rx="8"/><text class="small" x="665" y="568">nfs · mount check + bounded retry</text>
+  <rect class="box" x="520" y="594" width="290" height="40" rx="8"/><text class="small" x="665" y="614">webdav · MKCOL / PROPFIND</text>
+
+  <rect class="sub-domain" x="850" y="464" width="390" height="192" rx="10"/>
+  <text class="title" x="1045" y="486">Object Storage Backends</text>
+  <rect class="box" x="870" y="500" width="350" height="32" rx="8"/><text class="small" x="1045" y="516">Generic S3 · upstream re-sign</text>
+  <rect class="box" x="870" y="536" width="350" height="32" rx="8"/><text class="small" x="1045" y="552">OSS / COS / TOS / BOS · native signatures</text>
+  <rect class="box" x="870" y="572" width="350" height="32" rx="8"/><text class="small" x="1045" y="588">GCS / Azure Blob · official Go SDKs</text>
+  <rect class="box" x="870" y="608" width="350" height="32" rx="8"/><text class="small" x="1045" y="624">MinIO / Ceph RGW · S3 object layer</text>
+
+  <!-- Infrastructure Layer -->
+  <rect class="infra" x="20" y="694" width="1240" height="202" rx="14"/>
+  <text class="label-en" x="30" y="788"><tspan x="30">Infrastructure</tspan><tspan x="30" dy="20">Layer</tspan></text>
+  <rect class="sub-infra" x="140" y="714" width="520" height="162" rx="10"/>
+  <text class="title" x="400" y="736">Local / Network Storage</text>
+  <rect class="box" x="160" y="752" width="480" height="32" rx="8"/><text class="small" x="400" y="768">Local filesystem (native directory layout)</text>
+  <rect class="box" x="160" y="794" width="480" height="32" rx="8"/><text class="small" x="400" y="810">NFS server (shared mount)</text>
+  <rect class="box" x="160" y="836" width="480" height="32" rx="8"/><text class="small" x="400" y="852">WebDAV service (MKCOL / PUT / PROPFIND)</text>
+
+  <rect class="sub-infra" x="680" y="714" width="560" height="162" rx="10"/>
+  <text class="title" x="960" y="736">Object Storage Services</text>
+  <g>
+    <rect x="700" y="768" width="80" height="52" fill="#ffffff"/>
+    <line class="cyl" x1="700" y1="768" x2="700" y2="820"/>
+    <line class="cyl" x1="780" y1="768" x2="780" y2="820"/>
+    <ellipse class="cyl" cx="740" cy="768" rx="40" ry="10"/>
+    <path class="cyl" fill="none" d="M700 820 A40 10 0 0 0 780 820"/>
+    <text class="small" x="740" y="850">OSS / COS</text>
+  </g>
+  <g>
+    <rect x="810" y="768" width="80" height="52" fill="#ffffff"/>
+    <line class="cyl" x1="810" y1="768" x2="810" y2="820"/>
+    <line class="cyl" x1="890" y1="768" x2="890" y2="820"/>
+    <ellipse class="cyl" cx="850" cy="768" rx="40" ry="10"/>
+    <path class="cyl" fill="none" d="M810 820 A40 10 0 0 0 890 820"/>
+    <text class="small" x="850" y="850">TOS / BOS</text>
+  </g>
+  <g>
+    <rect x="920" y="768" width="80" height="52" fill="#ffffff"/>
+    <line class="cyl" x1="920" y1="768" x2="920" y2="820"/>
+    <line class="cyl" x1="1000" y1="768" x2="1000" y2="820"/>
+    <ellipse class="cyl" cx="960" cy="768" rx="40" ry="10"/>
+    <path class="cyl" fill="none" d="M920 820 A40 10 0 0 0 1000 820"/>
+    <text class="small" x="960" y="850">GCS / Azure Blob</text>
+  </g>
+  <g>
+    <rect x="1030" y="768" width="80" height="52" fill="#ffffff"/>
+    <line class="cyl" x1="1030" y1="768" x2="1030" y2="820"/>
+    <line class="cyl" x1="1110" y1="768" x2="1110" y2="820"/>
+    <ellipse class="cyl" cx="1070" cy="768" rx="40" ry="10"/>
+    <path class="cyl" fill="none" d="M1030 820 A40 10 0 0 0 1110 820"/>
+    <text class="small" x="1070" y="850">MinIO / Ceph RGW</text>
+  </g>
+</svg>
