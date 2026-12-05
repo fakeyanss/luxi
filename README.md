@@ -173,7 +173,7 @@ mounts:
 目录结构：
 
 ```
-cmd/luxi/               入口
+main.go                 入口
 conf/                   嵌入式默认配置
 internal/
   api/                  S3 协议层：路由、XML、错误码、响应头
@@ -191,9 +191,9 @@ internal/
   namespace/            bucket -> backend/target 解析
   observability/        访问日志、metrics
   providers/            具名 provider 注册表（type -> 官方 SDK 驱动）
-  compat/               纯 Go 的 S3 客户端黑盒兼容性测试（AWS SDK Go v2）
 pkg/                    可复用工具
 scripts/e2e.sh          端到端脚本（LUXI_E2E_BACKEND=nfs 切到 NFS 后端）
+test/e2e/               AWS SDK Go v2 黑盒 S3 客户端端到端测试
 ```
 
 常用命令：
@@ -214,7 +214,7 @@ CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt
 
 `make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。`make e2e-nfs` 用同一套检查验证 NFS 后端（测试环境没有真实 NFS 服务，因此 `verify_mount: false`，目录由临时目录充当）。
 
-`make compat` 已改为纯 Go：用 AWS SDK for Go v2 的 `s3.Client` 打真实 HTTP 服务，走完整 SigV4 流程，覆盖桶/对象生命周期、用户元数据、Range、条件头、V1/V2 列举、CopyObject、DeleteObjects、multipart 完整生命周期，以及 presigned PUT/GET。不再依赖 Python / boto3 / 虚拟环境。单元测试另用 AWS SDK 签名请求验证 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 验签。
+`make compat` 是 `test/e2e/` 下的 HTTP 层端到端测试：用 AWS SDK for Go v2 的 `s3.Client` 打真实 luxi handler，走完整 SigV4 流程，覆盖桶/对象生命周期、用户元数据、Range、条件头、V1/V2 列举、CopyObject、DeleteObjects、multipart 完整生命周期，以及 presigned PUT/GET。不再依赖 Python / boto3 / 虚拟环境。单元测试另用 AWS SDK 签名请求验证 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 验签。
 
 `make e2e-providers` 为每个原生 provider 跑 `httptest` 线协议断言：验证 OSS 的 `OSS4-HMAC-SHA256`、COS 的 `q-sign-algorithm`、TOS 的 `TOS4-HMAC-SHA256`、BOS 的 `bce-auth-v1`、Azure 的 `SharedKey`、GCS 的 JSON API 路径，以及 MinIO 的 `AWS4-HMAC-SHA256`，并确认这些请求没有携带 `x-amz-*` 头（MinIO 除外，其对象层原生协议即 S3）。`native` 层另有内存驱动单测覆盖 multipart 仿真、CopyObject 条件与 staging key 隐藏。
 

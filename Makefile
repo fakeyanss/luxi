@@ -16,10 +16,10 @@ vet: set-env
 
 build: set-env
 	mkdir -p $(CURDIR)/target
-	go build -ldflags "$(LDFLAGS)" -o $(CURDIR)/target/luxi ./cmd/luxi
+	go build -ldflags "$(LDFLAGS)" -o $(CURDIR)/target/luxi .
 
 run: set-env
-	go run ./cmd/luxi -c $(CURDIR)/conf/default.yaml
+	go run . -c $(CURDIR)/conf/default.yaml
 
 e2e: build
 	bash $(CURDIR)/scripts/e2e.sh
@@ -28,7 +28,7 @@ e2e-nfs: build
 	LUXI_E2E_BACKEND=nfs bash $(CURDIR)/scripts/e2e.sh
 
 compat: set-env
-	go test -count=1 -v ./internal/compat
+	go test -count=1 -v ./test/e2e
 
 e2e-backends: set-env
 	go test -count=1 -v ./internal/backend/s3 ./internal/backend/webdav

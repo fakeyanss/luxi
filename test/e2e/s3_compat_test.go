@@ -1,7 +1,7 @@
-// Package compat runs black-box S3 compatibility checks against a real luxi
-// HTTP server using the official AWS SDK for Go v2. This replaces the old
-// Python/boto3 harness: the whole test stack is now pure Go.
-package compat
+// Package e2e holds HTTP-level end-to-end tests. This file drives a real luxi
+// handler with the official AWS SDK for Go v2 as an external S3 client, using
+// full SigV4 signing. It replaced the old Python/boto3 harness.
+package e2e
 
 import (
 	"bytes"
