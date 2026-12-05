@@ -17,14 +17,14 @@ import (
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
-// Driver implements native.Driver for Aliyun OSS.
-type Driver struct {
+// driver maps the Aliyun OSS SDK onto the primitive operations consumed by native.Adapt.
+type driver struct {
 	client *oss.Client
 }
 
 // New constructs an OSS client with the backend's own static credentials. No
 // ambient credential chain (ECS RAM role, env vars, shared files) is consulted.
-func New(o native.Options) (*native.Backend, error) {
+func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("oss: access_key and secret_key are required")
 	}
@@ -44,12 +44,12 @@ func New(o native.Options) (*native.Backend, error) {
 	if o.HTTPClient != nil {
 		cfg = cfg.WithHttpClient(o.HTTPClient)
 	}
-	return native.New(&Driver{client: oss.NewClient(cfg)}), nil
+	return native.Adapt(&driver{client: oss.NewClient(cfg)}), nil
 }
 
-func (d *Driver) Name() string { return "oss" }
+func (d *driver) Name() string { return "oss" }
 
-func (d *Driver) Capability() contracts.Capability {
+func (d *driver) Capability() contracts.Capability {
 	return contracts.Capability{
 		CreateBucket:  true,
 		DeleteBucket:  true,
@@ -59,7 +59,7 @@ func (d *Driver) Capability() contracts.Capability {
 	}
 }
 
-func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
+func (d *driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	out, err := d.client.ListBuckets(ctx, &oss.ListBucketsRequest{})
 	if err != nil {
 		return nil, mapErr(err, native.OpOther)
@@ -71,12 +71,12 @@ func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	return res, nil
 }
 
-func (d *Driver) CreateBucket(ctx context.Context, bucket string) error {
+func (d *driver) CreateBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.PutBucket(ctx, &oss.PutBucketRequest{Bucket: oss.Ptr(bucket)})
 	return mapErr(err, native.OpCreateBucket)
 }
 
-func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
+func (d *driver) HeadBucket(ctx context.Context, bucket string) error {
 	ok, err := d.client.IsBucketExist(ctx, bucket)
 	if err != nil {
 		return mapErr(err, native.OpBucket)
@@ -87,12 +87,12 @@ func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
 	return nil
 }
 
-func (d *Driver) DeleteBucket(ctx context.Context, bucket string) error {
+func (d *driver) DeleteBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.DeleteBucket(ctx, &oss.DeleteBucketRequest{Bucket: oss.Ptr(bucket)})
 	return mapErr(err, native.OpDeleteBucket)
 }
 
-func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
+func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
 	in := &oss.ListObjectsV2Request{Bucket: oss.Ptr(req.Bucket), MaxKeys: clampMaxKeys(req.MaxKeys)}
 	if req.Prefix != "" {
 		in.Prefix = oss.Ptr(req.Prefix)
@@ -134,7 +134,7 @@ func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsReque
 	return res, nil
 }
 
-func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
+func (d *driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
 	out, err := d.client.HeadObject(ctx, &oss.HeadObjectRequest{Bucket: oss.Ptr(bucket), Key: oss.Ptr(key)})
 	if err != nil {
 		return contracts.ObjectInfo{}, mapErr(err, native.OpObject)
@@ -144,7 +144,7 @@ func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.
 		out.ContentLength, oss.ToTime(out.LastModified)), nil
 }
 
-func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
+func (d *driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
 	in := &oss.GetObjectRequest{Bucket: oss.Ptr(bucket), Key: oss.Ptr(key)}
 	if req.Range != nil {
 		in.Range = oss.Ptr(native.FormatRange(req.Range))
@@ -175,7 +175,7 @@ func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contract
 	}, nil
 }
 
-func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+func (d *driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
 	in := &oss.PutObjectRequest{Bucket: oss.Ptr(bucket), Key: oss.Ptr(key), Body: body}
 	if opts.ContentType != "" {
 		in.ContentType = oss.Ptr(opts.ContentType)
@@ -200,7 +200,7 @@ func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Read
 		opts.UserMeta, opts.StorageClass, opts.ContentLength, time.Now()), nil
 }
 
-func (d *Driver) DeleteObject(ctx context.Context, bucket, key string) error {
+func (d *driver) DeleteObject(ctx context.Context, bucket, key string) error {
 	_, err := d.client.DeleteObject(ctx, &oss.DeleteObjectRequest{Bucket: oss.Ptr(bucket), Key: oss.Ptr(key)})
 	return mapErr(err, native.OpObject)
 }
@@ -223,4 +223,4 @@ func mapErr(err error, op native.OpKind) error {
 	return native.MapStatus(err, 0, "", op)
 }
 
-var _ native.Driver = (*Driver)(nil)
+// native.Adapt checks the private primitives contract at the call site in New.

@@ -16,15 +16,15 @@ import (
 	"github.com/volcengine/ve-tos-golang-sdk/v2/tos/enum"
 )
 
-// Driver implements native.Driver for Volcengine TOS.
-type Driver struct {
+// driver maps the Volcengine TOS SDK onto the primitive operations consumed by native.Adapt.
+type driver struct {
 	client *tos.ClientV2
 }
 
 // New builds a TOS client with the backend's own static credentials. An IP
 // endpoint (test or private deployment) automatically selects TOS path-style
 // addressing.
-func New(o native.Options) (*native.Backend, error) {
+func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("tos: access_key and secret_key are required")
 	}
@@ -41,12 +41,12 @@ func New(o native.Options) (*native.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return native.New(&Driver{client: client}), nil
+	return native.Adapt(&driver{client: client}), nil
 }
 
-func (d *Driver) Name() string { return "tos" }
+func (d *driver) Name() string { return "tos" }
 
-func (d *Driver) Capability() contracts.Capability {
+func (d *driver) Capability() contracts.Capability {
 	return contracts.Capability{
 		CreateBucket:  true,
 		DeleteBucket:  true,
@@ -56,7 +56,7 @@ func (d *Driver) Capability() contracts.Capability {
 	}
 }
 
-func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
+func (d *driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	out, err := d.client.ListBuckets(ctx, &tos.ListBucketsInput{})
 	if err != nil {
 		return nil, mapErr(err, native.OpOther)
@@ -69,22 +69,22 @@ func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	return res, nil
 }
 
-func (d *Driver) CreateBucket(ctx context.Context, bucket string) error {
+func (d *driver) CreateBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.CreateBucketV2(ctx, &tos.CreateBucketV2Input{Bucket: bucket})
 	return mapErr(err, native.OpCreateBucket)
 }
 
-func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
+func (d *driver) HeadBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.HeadBucket(ctx, &tos.HeadBucketInput{Bucket: bucket})
 	return mapErr(err, native.OpBucket)
 }
 
-func (d *Driver) DeleteBucket(ctx context.Context, bucket string) error {
+func (d *driver) DeleteBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.DeleteBucket(ctx, &tos.DeleteBucketInput{Bucket: bucket})
 	return mapErr(err, native.OpDeleteBucket)
 }
 
-func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
+func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
 	in := &tos.ListObjectsV2Input{Bucket: req.Bucket}
 	in.Prefix = req.Prefix
 	in.Delimiter = req.Delimiter
@@ -121,7 +121,7 @@ func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsReque
 	return res, nil
 }
 
-func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
+func (d *driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
 	out, err := d.client.HeadObjectV2(ctx, &tos.HeadObjectV2Input{Bucket: bucket, Key: key})
 	if err != nil {
 		return contracts.ObjectInfo{}, mapErr(err, native.OpObject)
@@ -129,7 +129,7 @@ func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.
 	return objectInfo(key, out.ObjectMetaV2), nil
 }
 
-func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
+func (d *driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
 	in := &tos.GetObjectV2Input{Bucket: bucket, Key: key}
 	if req.Range != nil {
 		in.Range = native.FormatRange(req.Range)
@@ -145,7 +145,7 @@ func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contract
 	}, nil
 }
 
-func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+func (d *driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
 	in := &tos.PutObjectV2Input{
 		PutObjectBasicInput: tos.PutObjectBasicInput{
 			Bucket:        bucket,
@@ -168,7 +168,7 @@ func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Read
 		opts.UserMeta, opts.StorageClass, opts.ContentLength, time.Now()), nil
 }
 
-func (d *Driver) DeleteObject(ctx context.Context, bucket, key string) error {
+func (d *driver) DeleteObject(ctx context.Context, bucket, key string) error {
 	_, err := d.client.DeleteObjectV2(ctx, &tos.DeleteObjectV2Input{Bucket: bucket, Key: key})
 	return mapErr(err, native.OpObject)
 }
@@ -203,4 +203,4 @@ func mapErr(err error, op native.OpKind) error {
 	return native.MapStatus(err, 0, "", op)
 }
 
-var _ native.Driver = (*Driver)(nil)
+// native.Adapt checks the private primitives contract at the call site in New.

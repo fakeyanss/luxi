@@ -21,8 +21,8 @@ import (
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
-// Driver implements native.Driver for Google Cloud Storage.
-type Driver struct {
+// driver maps the Google Cloud Storage SDK onto the primitive operations consumed by native.Adapt.
+type driver struct {
 	client    *storage.Client
 	projectID string
 }
@@ -30,7 +30,7 @@ type Driver struct {
 // New builds a GCS client. Credentials come from a service-account file or an
 // inline JSON blob; when neither is set the SDK's Application Default
 // Credentials chain is used. Anonymous mode is for local test endpoints.
-func New(ctx context.Context, o native.Options) (*native.Backend, error) {
+func New(ctx context.Context, o native.Options) (contracts.StorageBackend, error) {
 	opts := make([]option.ClientOption, 0, 3)
 	if o.Endpoint != "" {
 		opts = append(opts, option.WithEndpoint(o.Endpoint))
@@ -47,12 +47,12 @@ func New(ctx context.Context, o native.Options) (*native.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return native.New(&Driver{client: client, projectID: o.ProjectID}), nil
+	return native.Adapt(&driver{client: client, projectID: o.ProjectID}), nil
 }
 
-func (d *Driver) Name() string { return "gcs" }
+func (d *driver) Name() string { return "gcs" }
 
-func (d *Driver) Capability() contracts.Capability {
+func (d *driver) Capability() contracts.Capability {
 	return contracts.Capability{
 		CreateBucket:  true,
 		DeleteBucket:  true,
@@ -62,7 +62,7 @@ func (d *Driver) Capability() contracts.Capability {
 	}
 }
 
-func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
+func (d *driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	it := d.client.Buckets(ctx, d.projectID)
 	res := make([]contracts.Bucket, 0)
 	for {
@@ -78,20 +78,20 @@ func (d *Driver) ListBuckets(ctx context.Context) ([]contracts.Bucket, error) {
 	return res, nil
 }
 
-func (d *Driver) CreateBucket(ctx context.Context, bucket string) error {
+func (d *driver) CreateBucket(ctx context.Context, bucket string) error {
 	return mapErr(d.client.Bucket(bucket).Create(ctx, d.projectID, nil), native.OpCreateBucket)
 }
 
-func (d *Driver) HeadBucket(ctx context.Context, bucket string) error {
+func (d *driver) HeadBucket(ctx context.Context, bucket string) error {
 	_, err := d.client.Bucket(bucket).Attrs(ctx)
 	return mapErr(err, native.OpBucket)
 }
 
-func (d *Driver) DeleteBucket(ctx context.Context, bucket string) error {
+func (d *driver) DeleteBucket(ctx context.Context, bucket string) error {
 	return mapErr(d.client.Bucket(bucket).Delete(ctx), native.OpDeleteBucket)
 }
 
-func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
+func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
 	q := &storage.Query{Prefix: req.Prefix, Delimiter: req.Delimiter}
 	if req.ContinuationToken == "" && req.StartAfter != "" {
 		q.StartOffset = req.StartAfter
@@ -125,7 +125,7 @@ func (d *Driver) ListObjects(ctx context.Context, req contracts.ListObjectsReque
 	return res, nil
 }
 
-func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
+func (d *driver) HeadObject(ctx context.Context, bucket, key string) (contracts.ObjectInfo, error) {
 	attrs, err := d.client.Bucket(bucket).Object(key).Attrs(ctx)
 	if err != nil {
 		return contracts.ObjectInfo{}, mapErr(err, native.OpObject)
@@ -133,7 +133,7 @@ func (d *Driver) HeadObject(ctx context.Context, bucket, key string) (contracts.
 	return objectInfo(key, attrs), nil
 }
 
-func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
+func (d *driver) GetObject(ctx context.Context, bucket, key string, req contracts.GetObjectRequest) (contracts.GetObjectResult, error) {
 	obj := d.client.Bucket(bucket).Object(key)
 	attrs, err := obj.Attrs(ctx)
 	if err != nil {
@@ -170,7 +170,7 @@ func (d *Driver) GetObject(ctx context.Context, bucket, key string, req contract
 	return contracts.GetObjectResult{Info: info, Body: reader, ContentRange: contentRange}, nil
 }
 
-func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+func (d *driver) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
 	w := d.client.Bucket(bucket).Object(key).NewWriter(ctx)
 	w.ContentType = opts.ContentType
 	w.Metadata = native.CloneMeta(opts.UserMeta)
@@ -195,7 +195,7 @@ func (d *Driver) PutObject(ctx context.Context, bucket, key string, body io.Read
 		opts.UserMeta, opts.StorageClass, opts.ContentLength, time.Now()), nil
 }
 
-func (d *Driver) DeleteObject(ctx context.Context, bucket, key string) error {
+func (d *driver) DeleteObject(ctx context.Context, bucket, key string) error {
 	return mapErr(d.client.Bucket(bucket).Object(key).Delete(ctx), native.OpObject)
 }
 
@@ -236,4 +236,4 @@ func mapErr(err error, op native.OpKind) error {
 	return native.MapStatus(err, 0, strings.TrimSpace(err.Error()), op)
 }
 
-var _ native.Driver = (*Driver)(nil)
+// native.Adapt checks the private primitives contract at the call site in New.

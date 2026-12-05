@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fakeyanss/luxi/internal/backend/native"
 	"github.com/fakeyanss/luxi/internal/backend/nfs"
 	"github.com/fakeyanss/luxi/internal/config"
 )
@@ -90,8 +89,8 @@ func TestBuildResolverUsesNamedNativeProvider(t *testing.T) {
 	if serr != nil {
 		t.Fatal(serr)
 	}
-	if _, ok := dynamic.Backend.(*native.Backend); !ok {
-		t.Fatalf("dynamic backend = %T, want *native.Backend", dynamic.Backend)
+	if cap := dynamic.Backend.Capability(); !cap.Multipart || !cap.Copy || !cap.DeleteMulti {
+		t.Fatalf("dynamic provider capabilities = %+v, want native-derived S3 semantics", cap)
 	}
 	if dynamic.BackendName != "provider:minio-primary" {
 		t.Fatalf("dynamic backend name = %q", dynamic.BackendName)
@@ -104,7 +103,7 @@ func TestBuildResolverUsesNamedNativeProvider(t *testing.T) {
 	if mounted.Bucket != "upstream-media" || mounted.BackendName != "provider:minio-primary" {
 		t.Fatalf("unexpected mount target: %+v", mounted)
 	}
-	if _, ok := mounted.Backend.(*native.Backend); !ok {
-		t.Fatalf("mount backend = %T, want *native.Backend", mounted.Backend)
+	if cap := mounted.Backend.Capability(); !cap.Multipart || !cap.Copy || !cap.DeleteMulti {
+		t.Fatalf("mount provider capabilities = %+v, want native-derived S3 semantics", cap)
 	}
 }

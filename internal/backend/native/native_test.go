@@ -12,7 +12,7 @@ import (
 	"github.com/fakeyanss/luxi/internal/domain"
 )
 
-// memDriver is an in-memory native.Driver used to exercise the shared S3
+// memDriver is an in-memory primitives implementation used to exercise the shared S3
 // semantics (multipart emulation, copy, staging-prefix hiding) without a
 // network or any cloud SDK.
 type memDriver struct {
@@ -101,7 +101,7 @@ func (m *memDriver) PutObject(_ context.Context, bucket, key string, body io.Rea
 }
 
 func TestCapabilityEnablesSharedFeatures(t *testing.T) {
-	b := New(newMem())
+	b := Adapt(newMem())
 	cap := b.Capability()
 	if !cap.Copy || !cap.DeleteMulti || !cap.Multipart || cap.PresignProxy {
 		t.Fatalf("unexpected capability: %+v", cap)
@@ -110,7 +110,7 @@ func TestCapabilityEnablesSharedFeatures(t *testing.T) {
 
 func TestMultipartEmulationLifecycle(t *testing.T) {
 	d := newMem()
-	b := New(d)
+	b := Adapt(d)
 	ctx := context.Background()
 	up, err := b.CreateMultipartUpload(ctx, "b", "final.bin", contracts.PutObjectOptions{
 		ContentType: "application/octet-stream", UserMeta: map[string]string{"X": "1"},
@@ -175,7 +175,7 @@ func TestMultipartEmulationLifecycle(t *testing.T) {
 }
 
 func TestMultipartAbortAndInvalidUploadID(t *testing.T) {
-	b := New(newMem())
+	b := Adapt(newMem())
 	ctx := context.Background()
 	if _, err := b.UploadPart(ctx, "b", "k", "not-a-valid-id", 1, bytes.NewReader(nil)); err == nil {
 		t.Fatal("expected invalid upload id to be rejected")
@@ -204,7 +204,7 @@ func TestMultipartAbortAndInvalidUploadID(t *testing.T) {
 
 func TestCopyObjectPreservesMetadataAndEnforcesConditions(t *testing.T) {
 	d := newMem()
-	b := New(d)
+	b := Adapt(d)
 	ctx := context.Background()
 	if _, err := b.PutObject(ctx, "b", "src", bytes.NewReader([]byte("data")),
 		contracts.PutObjectOptions{ContentType: "text/plain", UserMeta: map[string]string{"A": "b"}}); err != nil {
