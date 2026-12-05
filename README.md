@@ -13,7 +13,7 @@
 
 核心边界：**luxi 不持有元数据。关掉 luxi，后端数据仍是原生状态，可被其他工具直接读取。** 各对象存储后端使用官方 Go SDK 和各自的签名协议，不使用它们的 S3 兼容入口。
 
-设计大纲见 [docs/design.md](docs/design.md)。
+English: [README.en.md](README.en.md) · 设计大纲见 [docs/design.md](docs/design.md)。
 
 ## 1. 功能清单
 
