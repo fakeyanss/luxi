@@ -27,16 +27,7 @@ e2e: build
 e2e-nfs: build
 	LUXI_E2E_BACKEND=nfs bash $(CURDIR)/scripts/e2e.sh
 
-compat: set-env
-	go test -count=1 -v ./test/e2e
-
-e2e-backends: set-env
-	go test -count=1 -v ./internal/backend/s3 ./internal/backend/webdav
-
-e2e-providers: set-env
-	go test -count=1 -v ./internal/backend/... ./internal/providers/... ./internal/config/... ./internal/app/...
-
 clean:
 	rm -rf $(CURDIR)/target
 
-.PHONY: all set-env test vet build run e2e e2e-nfs compat e2e-backends e2e-providers clean
+.PHONY: all set-env test vet build run e2e e2e-nfs clean

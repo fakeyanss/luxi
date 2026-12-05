@@ -18,6 +18,7 @@ import (
 	"google.golang.org/api/option"
 
 	"github.com/fakeyanss/luxi/internal/backend/native"
+	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
@@ -30,7 +31,7 @@ type driver struct {
 // New builds a GCS client. Credentials come from a service-account file or an
 // inline JSON blob; when neither is set the SDK's Application Default
 // Credentials chain is used. Anonymous mode is for local test endpoints.
-func New(ctx context.Context, o native.Options) (contracts.StorageBackend, error) {
+func New(ctx context.Context, o config.ProviderSpec) (contracts.StorageBackend, error) {
 	opts := make([]option.ClientOption, 0, 3)
 	if o.Endpoint != "" {
 		opts = append(opts, option.WithEndpoint(o.Endpoint))

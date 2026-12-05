@@ -1,6 +1,6 @@
 // Package domain contains protocol-neutral value objects and errors. It must
 // not import net/http or any backend package.
-package domain
+package contracts
 
 import (
 	"errors"

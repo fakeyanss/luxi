@@ -17,7 +17,6 @@ import (
 
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 const (
@@ -791,81 +790,81 @@ func TestErrorMapping(t *testing.T) {
 		status   int
 		code     string
 		noBody   bool
-		call     func(*Backend) *domain.S3Error
+		call     func(*Backend) *contracts.S3Error
 		wantCode string
 		wantStat int
 	}{
 		{
 			name: "NoSuchKey", status: http.StatusNotFound, code: "NoSuchKey",
-			call: func(b *Backend) *domain.S3Error {
+			call: func(b *Backend) *contracts.S3Error {
 				return asS3Error(b.GetObject(ctx, "b", "k", contracts.GetObjectRequest{}))
 			},
 			wantCode: "NoSuchKey", wantStat: http.StatusNotFound,
 		},
 		{
 			name: "NoSuchBucket", status: http.StatusNotFound, code: "NoSuchBucket",
-			call: func(b *Backend) *domain.S3Error {
+			call: func(b *Backend) *contracts.S3Error {
 				return asS3Error(b.ListObjects(ctx, contracts.ListObjectsRequest{Bucket: "b"}))
 			},
 			wantCode: "NoSuchBucket", wantStat: http.StatusNotFound,
 		},
 		{
 			name: "HEAD object status only", status: http.StatusNotFound, noBody: true,
-			call:     func(b *Backend) *domain.S3Error { return asS3Error(b.HeadObject(ctx, "b", "k")) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error(b.HeadObject(ctx, "b", "k")) },
 			wantCode: "NoSuchKey", wantStat: http.StatusNotFound,
 		},
 		{
 			name: "HEAD bucket status only", status: http.StatusNotFound, noBody: true,
-			call:     func(b *Backend) *domain.S3Error { return asS3Error1(b.HeadBucket(ctx, "b")) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error1(b.HeadBucket(ctx, "b")) },
 			wantCode: "NoSuchBucket", wantStat: http.StatusNotFound,
 		},
 		{
 			name: "BucketAlreadyOwnedByYou", status: http.StatusConflict, code: "BucketAlreadyOwnedByYou",
-			call:     func(b *Backend) *domain.S3Error { return asS3Error1(b.CreateBucket(ctx, "b")) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error1(b.CreateBucket(ctx, "b")) },
 			wantCode: "BucketAlreadyExists", wantStat: http.StatusConflict,
 		},
 		{
 			name: "BucketNotEmpty", status: http.StatusConflict, code: "BucketNotEmpty",
-			call:     func(b *Backend) *domain.S3Error { return asS3Error1(b.DeleteBucket(ctx, "b")) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error1(b.DeleteBucket(ctx, "b")) },
 			wantCode: "BucketNotEmpty", wantStat: http.StatusConflict,
 		},
 		{
 			name: "AccessDenied", status: http.StatusForbidden, code: "AccessDenied",
-			call: func(b *Backend) *domain.S3Error {
+			call: func(b *Backend) *contracts.S3Error {
 				return asS3Error(b.PutObject(ctx, "b", "k", bytes.NewReader(nil), contracts.PutObjectOptions{}))
 			},
 			wantCode: "AccessDenied", wantStat: http.StatusForbidden,
 		},
 		{
 			name: "InvalidRange", status: http.StatusRequestedRangeNotSatisfiable, code: "InvalidRange",
-			call: func(b *Backend) *domain.S3Error {
+			call: func(b *Backend) *contracts.S3Error {
 				return asS3Error(b.GetObject(ctx, "b", "k", contracts.GetObjectRequest{Range: &contracts.RangeSpec{Start: 99, End: 100}}))
 			},
 			wantCode: "InvalidRange", wantStat: http.StatusRequestedRangeNotSatisfiable,
 		},
 		{
 			name: "NotImplemented", status: http.StatusNotImplemented, code: "NotImplemented",
-			call:     func(b *Backend) *domain.S3Error { return asS3Error(b.ListBuckets(ctx)) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error(b.ListBuckets(ctx)) },
 			wantCode: "NotImplemented", wantStat: http.StatusNotImplemented,
 		},
 		{
 			name: "NoSuchUpload", status: http.StatusNotFound, code: "NoSuchUpload",
-			call:     func(b *Backend) *domain.S3Error { return asS3Error1(b.AbortMultipartUpload(ctx, "b", "k", "u")) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error1(b.AbortMultipartUpload(ctx, "b", "k", "u")) },
 			wantCode: "NoSuchUpload", wantStat: http.StatusNotFound,
 		},
 		{
 			name: "PreconditionFailed by status", status: http.StatusPreconditionFailed,
-			call:     func(b *Backend) *domain.S3Error { return asS3Error(b.HeadObject(ctx, "b", "k")) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error(b.HeadObject(ctx, "b", "k")) },
 			wantCode: "PreconditionFailed", wantStat: http.StatusPreconditionFailed,
 		},
 		{
 			name: "InvalidArgument by status", status: http.StatusBadRequest,
-			call:     func(b *Backend) *domain.S3Error { return asS3Error(b.HeadObject(ctx, "b", "k")) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error(b.HeadObject(ctx, "b", "k")) },
 			wantCode: "InvalidArgument", wantStat: http.StatusBadRequest,
 		},
 		{
 			name: "InternalError by code", status: http.StatusInternalServerError, code: "InternalError",
-			call:     func(b *Backend) *domain.S3Error { return asS3Error(b.HeadObject(ctx, "b", "k")) },
+			call:     func(b *Backend) *contracts.S3Error { return asS3Error(b.HeadObject(ctx, "b", "k")) },
 			wantCode: "InternalError", wantStat: http.StatusInternalServerError,
 		},
 	}
@@ -890,12 +889,12 @@ func TestErrorMapping(t *testing.T) {
 	}
 }
 
-func asS3Error(_ any, err error) *domain.S3Error { return asS3Error1(err) }
+func asS3Error(_ any, err error) *contracts.S3Error { return asS3Error1(err) }
 
-func asS3Error1(err error) *domain.S3Error {
-	serr, ok := err.(*domain.S3Error)
+func asS3Error1(err error) *contracts.S3Error {
+	serr, ok := err.(*contracts.S3Error)
 	if !ok {
-		return domain.InternalError(fmt.Sprintf("unexpected error type %T", err))
+		return contracts.InternalError(fmt.Sprintf("unexpected error type %T", err))
 	}
 	return serr
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 // CloneMeta copies user metadata so callers never mutate SDK-owned maps.
@@ -85,21 +84,21 @@ func MakeObjectInfo(key, etag, contentType, contentMD5 string, meta map[string]s
 // metadata. The API layer performs the same check for GET/HEAD responses;
 // CopyObject needs it here because the source is read internally.
 func CheckConditions(info contracts.ObjectInfo, ifMatch, ifNoneMatch string,
-	ifModifiedSince, ifUnmodifiedSince *time.Time) *domain.S3Error {
+	ifModifiedSince, ifUnmodifiedSince *time.Time) *contracts.S3Error {
 	matched := func(value string) bool {
 		return value == "*" || strings.Trim(value, `"`) == strings.Trim(info.ETag, `"`)
 	}
 	if ifMatch != "" && !matched(ifMatch) {
-		return domain.PreconditionFailed("If-Match condition failed")
+		return contracts.PreconditionFailed("If-Match condition failed")
 	}
 	if ifNoneMatch != "" && matched(ifNoneMatch) {
-		return domain.NewS3Error("NotModified", "If-None-Match condition matched", http.StatusNotModified)
+		return contracts.NewS3Error("NotModified", "If-None-Match condition matched", http.StatusNotModified)
 	}
 	if ifModifiedSince != nil && !info.ModTime.Truncate(time.Second).After(ifModifiedSince.Truncate(time.Second)) {
-		return domain.NewS3Error("NotModified", "resource has not been modified", http.StatusNotModified)
+		return contracts.NewS3Error("NotModified", "resource has not been modified", http.StatusNotModified)
 	}
 	if ifUnmodifiedSince != nil && info.ModTime.Truncate(time.Second).After(ifUnmodifiedSince.Truncate(time.Second)) {
-		return domain.PreconditionFailed("If-Unmodified-Since condition failed")
+		return contracts.PreconditionFailed("If-Unmodified-Since condition failed")
 	}
 	return nil
 }

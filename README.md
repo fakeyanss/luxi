@@ -62,7 +62,7 @@
 flowchart TB
     C["S3 客户端"] --> A["api<br/>路由 · XML · 错误码 · req-id · 访问日志"]
     A --> U["auth<br/>SigV4(header / presigned) · aws-chunked<br/>身份与 bucket 白名单"]
-    U --> N["namespace<br/>bucket 到 backend/target 解析"]
+    U --> N["routing<br/>bucket 到 backend/target 解析"]
     N --> K["contracts.StorageBackend<br/>能力位 capability"]
     K --> P["providers → native<br/>官方 Go SDK · 各家原生协议<br/>OSS / COS / TOS / BOS / GCS / Azure / MinIO / Ceph"]
     K --> L["local<br/>原生目录 + .luxi_meta"]
@@ -71,7 +71,7 @@ flowchart TB
     K --> W["WebDAV<br/>MKCOL / PROPFIND / PUT"]
 ```
 
-协议层不认得后端，后端不认得 HTTP；中间由 namespace 把 `(bucket, key)` 翻译成 `(backend, target)`。全项目只有一个后端接口 `contracts.StorageBackend`；具名 provider 先经过 `native` 内部适配层（私有 `primitives` 契约，不对外暴露），把各家 SDK 收敛成同一份 `StorageBackend`。
+协议层不认得后端，后端不认得 HTTP；中间由 `routing` 包把 `(bucket, key)` 翻译成 `(backend, target)`。全项目只有一个后端接口 `contracts.StorageBackend`（同时承载 S3Error 与 bucket/key 校验）；具名 provider 用官方 SDK 把各家原生协议收敛成同一份 `StorageBackend`，`native` 只是包内私有的共享适配实现。
 
 ### 两段信任链
 
@@ -182,16 +182,15 @@ internal/
   backend/local/        本地文件系统后端
   backend/nfs/          NFS 后端（文件系统布局 + 挂载校验 + 瞬时错误重试）
   backend/native/      原生 provider 共享适配层（能力 / 错误 / 无状态 multipart）
-  backend/oss|cos|tos|bos|gcs|azure|minio|ceph/  各家官方 SDK 的原生协议驱动
-  backend/s3/           通用 S3 后端（上游重签）
+  backend/oss|cos|tos|bos|gcs|azure|minio/  各家官方 SDK 的原生协议驱动
+  backend/s3/           通用 S3 后端（上游重签；Ceph RGW 复用此后端）
   backend/webdav/       WebDAV 后端
-  config/               配置解析与校验（含具名 provider 校验）
-  contracts/            后端接口与 DTO
-  domain/               与协议/后端无关的值对象和错误
-  namespace/            bucket -> backend/target 解析
+  config/               配置解析与校验（config.go / validate.go / options.go）
+  contracts/            后端接口、DTO、S3Error 与 bucket/key 校验
+  routing/              bucket -> backend/target 解析
+  logger/               zerolog 配置（仅 app 使用）
   observability/        访问日志、metrics
   providers/            具名 provider 注册表（type -> 官方 SDK 驱动）
-pkg/                    可复用工具
 scripts/e2e.sh          端到端脚本（LUXI_E2E_BACKEND=nfs 切到 NFS 后端）
 test/e2e/               AWS SDK Go v2 黑盒 S3 客户端端到端测试
 ```
@@ -205,18 +204,17 @@ make vet            # go vet ./...
 make run            # 用默认配置启动
 make e2e            # 拉起真实进程并跑端到端检查（local 后端）
 make e2e-nfs        # 同上，但使用 nfs 后端
-make compat         # 纯 Go 黑盒兼容性：AWS SDK Go v2 打真实 luxi HTTP 服务
-make e2e-backends   # S3 代理 / WebDAV 后端集成测试
-make e2e-providers  # 全部原生 provider 与配置 / 装配层测试
 ```
 
-CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt 检查、`make all`、`go test -race ./...`，以及 `make compat` / `make e2e` / `make e2e-nfs` / `make e2e-backends` / `make e2e-providers`。
+`make test` 跑 `go test ./...`，已包含 HTTP 层 e2e、各家 provider 的线协议断言、native 内存驱动测试与配置/装配测试，不需要再拆成多个 make 目标。
+
+CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt 检查、`make all`（test + vet + build）、`go test -race ./...`、`make e2e` 与 `make e2e-nfs`。
 
 `make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。`make e2e-nfs` 用同一套检查验证 NFS 后端（测试环境没有真实 NFS 服务，因此 `verify_mount: false`，目录由临时目录充当）。
 
-`make compat` 是 `test/e2e/` 下的 HTTP 层端到端测试：用 AWS SDK for Go v2 的 `s3.Client` 打真实 luxi handler，走完整 SigV4 流程，覆盖桶/对象生命周期、用户元数据、Range、条件头、V1/V2 列举、CopyObject、DeleteObjects、multipart 完整生命周期，以及 presigned PUT/GET。不再依赖 Python / boto3 / 虚拟环境。单元测试另用 AWS SDK 签名请求验证 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 验签。
+`test/e2e/s3_compat_test.go` 是 HTTP 层端到端测试（由 `make test` 覆盖）：用 AWS SDK for Go v2 的 `s3.Client` 打真实 luxi handler，走完整 SigV4 流程，覆盖桶/对象生命周期、用户元数据、Range、条件头、V1/V2 列举、CopyObject、DeleteObjects、multipart 完整生命周期，以及 presigned PUT/GET。不再依赖 Python / boto3 / 虚拟环境。单元测试另用 AWS SDK 签名请求验证 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 验签。
 
-`make e2e-providers` 为每个原生 provider 跑 `httptest` 线协议断言：验证 OSS 的 `OSS4-HMAC-SHA256`、COS 的 `q-sign-algorithm`、TOS 的 `TOS4-HMAC-SHA256`、BOS 的 `bce-auth-v1`、Azure 的 `SharedKey`、GCS 的 JSON API 路径，以及 MinIO 的 `AWS4-HMAC-SHA256`，并确认这些请求没有携带 `x-amz-*` 头（MinIO 除外，其对象层原生协议即 S3）。`native` 层另有内存驱动单测覆盖 multipart 仿真、CopyObject 条件与 staging key 隐藏。
+`internal/providers/native_protocol_test.go` 与 `native_protocol_head_test.go` 用 `httptest` 为每个原生 provider 做线协议断言：验证 OSS 的 `OSS4-HMAC-SHA256`、COS 的 `q-sign-algorithm`、TOS 的 `TOS4-HMAC-SHA256`、BOS 的 `bce-auth-v1`、Azure 的 `SharedKey`、GCS 的 JSON API 路径，以及 MinIO 的 `AWS4-HMAC-SHA256`，并确认这些请求没有携带 `x-amz-*` 头（MinIO 除外，其对象层原生协议即 S3）。`native` 层另有内存驱动单测覆盖 multipart 仿真、CopyObject 条件与 staging key 隐藏。
 
 ### 已知边界
 
@@ -226,8 +224,8 @@ CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt
 - 动态区只归属一个 backend；静态 mount 优先，创建同名 bucket 返回 `BucketAlreadyExists`。
 - `.luxi_meta` 是可整体删除的元数据镜像；删掉后数据仍可读，ETag 会按 size 变化按需重算。
 - NFS 复用文件系统数据布局；一致性、`rename` 原子性和锁语义取决于服务端。重试只覆盖可重放的操作，不修复服务端数据损坏；`verify_mount` 默认为关闭。
-- S3 代理后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。对非 `io.Seeker` 输入，PutObject / UploadPart 返回的大小为 0，Head / Get / List 返回准确大小。
+- 通用 S3 后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。对非 `io.Seeker` 输入，PutObject / UploadPart 返回的大小为 0，Head / Get / List 返回准确大小。
 - 原生 provider 的 multipart / CopyObject 由 `native` 层用普通对象操作仿真：分片暂存于 bucket 内 `.luxi-mpu/<uploadID>/` 前缀下，列举时对客户端隐藏，完成后清理；上传 ID 自带状态，luxi 不落本地元数据，任意实例都能续传。代价是 CompleteMultipartUpload 会把分片读回网关再写出，超大对象建议直接用厂商 SDK 的分片能力。
 - WebDAV 后端不支持 Range、条件头、CopyObject、multipart 和 delimiter 列举，能力位会如实返回 `501`。
 - AWS CLI、mc、rclone 本机未安装，未直接实跑；纯 Go 兼容性测试覆盖了它们依赖的核心 SDK 流程。5GB 大文件未实跑。
-- 各云厂商真实账号 / 私有端点未做联调；原生 provider 通过包内 `httptest` 线协议断言与官方 SDK 构造器测试覆盖（`make e2e-providers`）。MinIO / Ceph RGW 的对象层原生协议就是 S3，因此这两类仍使用 SigV4，而不是伪装成其他协议。
+- 各云厂商真实账号 / 私有端点未做联调；原生 provider 通过包内 `httptest` 线协议断言与官方 SDK 构造器测试覆盖（`make test`）。MinIO / Ceph RGW 的对象层原生协议就是 S3，因此这两类仍使用 SigV4，而不是伪装成其他协议。

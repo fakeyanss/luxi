@@ -21,7 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/fakeyanss/luxi/internal/config"
-	"github.com/fakeyanss/luxi/internal/domain"
+	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
 const (
@@ -75,7 +75,7 @@ func NewVerifier(cfg *config.Config, region string) *Verifier {
 
 // Verify authenticates a request. It never forwards client credentials to a
 // backend; only the returned identity is used for the local whitelist.
-func (v *Verifier) Verify(r *http.Request) (Result, *domain.S3Error) {
+func (v *Verifier) Verify(r *http.Request) (Result, *contracts.S3Error) {
 	if v.cfg.Server.SkipAuth {
 		id := config.IdentityConfig{}
 		if parts, err := parseAuthorization(r.Header.Get("Authorization")); err == nil {
@@ -123,17 +123,17 @@ func (v *Verifier) Verify(r *http.Request) (Result, *domain.S3Error) {
 	}
 	amzDate := r.Header.Get("X-Amz-Date")
 	if amzDate == "" {
-		return Result{}, domain.NewS3Error("AccessDenied", "x-amz-date header is required", http.StatusForbidden)
+		return Result{}, contracts.NewS3Error("AccessDenied", "x-amz-date header is required", http.StatusForbidden)
 	}
 	signTime, err := time.Parse("20060102T150405Z", amzDate)
 	if err != nil {
-		return Result{}, domain.NewS3Error("AccessDenied", "x-amz-date header is malformed", http.StatusForbidden)
+		return Result{}, contracts.NewS3Error("AccessDenied", "x-amz-date header is malformed", http.StatusForbidden)
 	}
 	if parts.Date != signTime.Format("20060102") {
 		return Result{}, signatureMismatch("credential date does not match x-amz-date")
 	}
 	if delta := v.now().Sub(signTime); delta > maxClockSkew || delta < -maxClockSkew {
-		return Result{}, domain.NewS3Error("RequestTimeTooSkewed", "request time differs too much from server time", http.StatusForbidden)
+		return Result{}, contracts.NewS3Error("RequestTimeTooSkewed", "request time differs too much from server time", http.StatusForbidden)
 	}
 
 	payloadHash := r.Header.Get("X-Amz-Content-Sha256")
@@ -142,7 +142,7 @@ func (v *Verifier) Verify(r *http.Request) (Result, *domain.S3Error) {
 	}
 	expected, err := v.expectedSignature(r, id, parts, payloadHash, signTime)
 	if err != nil {
-		return Result{}, domain.NewS3Error("AccessDenied", "unable to calculate signature", http.StatusForbidden)
+		return Result{}, contracts.NewS3Error("AccessDenied", "unable to calculate signature", http.StatusForbidden)
 	}
 	if subtle.ConstantTimeCompare([]byte(expected), []byte(parts.Signature)) != 1 {
 		return Result{}, signatureMismatch("signature does not match")
@@ -195,7 +195,7 @@ func presignedAttempt(q url.Values) bool {
 	return false
 }
 
-func parsePresignedQuery(q url.Values) (*presignedParts, *domain.S3Error) {
+func parsePresignedQuery(q url.Values) (*presignedParts, *contracts.S3Error) {
 	if !presignedAttempt(q) {
 		return nil, nil
 	}
@@ -208,11 +208,11 @@ func parsePresignedQuery(q url.Values) (*presignedParts, *domain.S3Error) {
 	}
 	signTime, err := time.Parse("20060102T150405Z", q.Get("X-Amz-Date"))
 	if err != nil {
-		return nil, domain.NewS3Error("AccessDenied", "x-amz-date query parameter is malformed", http.StatusForbidden)
+		return nil, contracts.NewS3Error("AccessDenied", "x-amz-date query parameter is malformed", http.StatusForbidden)
 	}
 	expiresSeconds, err := strconv.ParseInt(q.Get("X-Amz-Expires"), 10, 64)
 	if err != nil || expiresSeconds <= 0 || time.Duration(expiresSeconds)*time.Second > maxPresignExpires {
-		return nil, domain.InvalidArgument("x-amz-expires must be between 1 and 604800 seconds")
+		return nil, contracts.InvalidArgument("x-amz-expires must be between 1 and 604800 seconds")
 	}
 	signature := strings.ToLower(q.Get("X-Amz-Signature"))
 	if !hashRE.MatchString(signature) || q.Get("X-Amz-SignedHeaders") == "" {
@@ -236,7 +236,7 @@ func parsePresignedQuery(q url.Values) (*presignedParts, *domain.S3Error) {
 	}, nil
 }
 
-func (v *Verifier) verifyPresigned(r *http.Request, p *presignedParts) (Result, *domain.S3Error) {
+func (v *Verifier) verifyPresigned(r *http.Request, p *presignedParts) (Result, *contracts.S3Error) {
 	id, ok := v.cfg.IdentityByKey(p.AccessKey)
 	if !ok {
 		return Result{}, signatureMismatch("unknown access key")
@@ -245,10 +245,10 @@ func (v *Verifier) verifyPresigned(r *http.Request, p *presignedParts) (Result, 
 		return Result{}, signatureMismatch("invalid presigned credential scope")
 	}
 	if delta := v.now().Sub(p.SignTime); delta > maxClockSkew || delta < -maxClockSkew {
-		return Result{}, domain.NewS3Error("RequestTimeTooSkewed", "presigned request time differs too much from server time", http.StatusForbidden)
+		return Result{}, contracts.NewS3Error("RequestTimeTooSkewed", "presigned request time differs too much from server time", http.StatusForbidden)
 	}
 	if v.now().After(p.SignTime.Add(p.Expires)) {
-		return Result{}, domain.NewS3Error("AccessDenied", "presigned request has expired", http.StatusForbidden)
+		return Result{}, contracts.NewS3Error("AccessDenied", "presigned request has expired", http.StatusForbidden)
 	}
 
 	clone := r.Clone(r.Context())
@@ -277,11 +277,11 @@ func (v *Verifier) verifyPresigned(r *http.Request, p *presignedParts) (Result, 
 	creds := aws.Credentials{AccessKeyID: id.AccessKey, SecretAccessKey: id.SecretKey}
 	signedURI, _, err := signer.PresignHTTP(context.Background(), creds, clone, p.PayloadHash, "s3", p.Region, p.SignTime)
 	if err != nil {
-		return Result{}, domain.NewS3Error("AccessDenied", "unable to calculate presigned signature", http.StatusForbidden)
+		return Result{}, contracts.NewS3Error("AccessDenied", "unable to calculate presigned signature", http.StatusForbidden)
 	}
 	parsed, err := url.Parse(signedURI)
 	if err != nil {
-		return Result{}, domain.NewS3Error("AccessDenied", "unable to parse presigned signature", http.StatusForbidden)
+		return Result{}, contracts.NewS3Error("AccessDenied", "unable to parse presigned signature", http.StatusForbidden)
 	}
 	expected := strings.ToLower(parsed.Query().Get("X-Amz-Signature"))
 	if subtle.ConstantTimeCompare([]byte(expected), []byte(p.Signature)) != 1 {
@@ -384,7 +384,7 @@ func (v *Verifier) expectedSignature(r *http.Request, id config.IdentityConfig, 
 	return hex.EncodeToString(raw), nil
 }
 
-func (v *Verifier) wrapBody(r *http.Request, p authParts, id config.IdentityConfig, payloadHash string) (io.ReadCloser, *domain.S3Error) {
+func (v *Verifier) wrapBody(r *http.Request, p authParts, id config.IdentityConfig, payloadHash string) (io.ReadCloser, *contracts.S3Error) {
 	if r.Body == nil {
 		return http.NoBody, nil
 	}
@@ -406,8 +406,8 @@ func (v *Verifier) wrapBody(r *http.Request, p authParts, id config.IdentityConf
 	}
 }
 
-func signatureMismatch(reason string) *domain.S3Error {
-	return domain.NewS3Error("SignatureDoesNotMatch", "request signature verification failed: "+reason, http.StatusForbidden)
+func signatureMismatch(reason string) *contracts.S3Error {
+	return contracts.NewS3Error("SignatureDoesNotMatch", "request signature verification failed: "+reason, http.StatusForbidden)
 }
 
 // signingKey derives the AWS4 signing key used for streaming chunk signatures.

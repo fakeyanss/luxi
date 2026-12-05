@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/backend/native"
+	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 	sdk "github.com/tencentyun/cos-go-sdk-v5"
 )
@@ -30,7 +31,7 @@ type driver struct {
 // New builds a COS client factory. The bucket is part of the COS virtual-host
 // domain, so a lightweight client is constructed per bucket instead of
 // mutating shared state.
-func New(o native.Options) (contracts.StorageBackend, error) {
+func New(o config.ProviderSpec) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("cos: access_key and secret_key are required")
 	}

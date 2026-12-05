@@ -11,7 +11,6 @@ import (
 
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 )
 
 func testOptions() config.NFSOptions {
@@ -58,7 +57,7 @@ func TestRetryOnlyOnTransientErrors(t *testing.T) {
 	err := b.retry(context.Background(), "HeadBucket", func() error {
 		calls++
 		if calls < 3 {
-			return domain.MapError(syscall.ESTALE)
+			return contracts.MapError(syscall.ESTALE)
 		}
 		return nil
 	})
@@ -69,7 +68,7 @@ func TestRetryOnlyOnTransientErrors(t *testing.T) {
 	calls = 0
 	err = b.retry(context.Background(), "HeadBucket", func() error {
 		calls++
-		return domain.MapError(syscall.EACCES)
+		return contracts.MapError(syscall.EACCES)
 	})
 	if !errors.Is(err, syscall.EACCES) || calls != 1 {
 		t.Fatalf("permanent error must not be retried, calls=%d err=%v", calls, err)
@@ -78,7 +77,7 @@ func TestRetryOnlyOnTransientErrors(t *testing.T) {
 	calls = 0
 	err = b.retry(context.Background(), "HeadBucket", func() error {
 		calls++
-		return domain.MapError(syscall.EIO)
+		return contracts.MapError(syscall.EIO)
 	})
 	if calls != 3 || !isTransient(err) {
 		t.Fatalf("expected exhausted retries, calls=%d err=%v", calls, err)

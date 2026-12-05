@@ -14,10 +14,10 @@ import (
 	"github.com/fakeyanss/luxi/internal/backend/webdav"
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/namespace"
+	"github.com/fakeyanss/luxi/internal/logger"
 	"github.com/fakeyanss/luxi/internal/observability"
 	"github.com/fakeyanss/luxi/internal/providers"
-	"github.com/fakeyanss/luxi/pkg/logger"
+	"github.com/fakeyanss/luxi/internal/routing"
 	"github.com/rs/zerolog/log"
 )
 
@@ -67,28 +67,28 @@ func buildAPI(cfg *config.Config) (api.Dependencies, error) {
 // come from the HTTP handler; no long-lived operation is tied to this one.
 var constructCtx = context.Background()
 
-func buildResolver(cfg *config.Config) (*namespace.Resolver, error) {
-	var dynamic *namespace.Dynamic
+func buildResolver(cfg *config.Config) (*routing.Resolver, error) {
+	var dynamic *routing.Dynamic
 	if cfg.Dynamic.Enabled {
 		backend, err := buildDynamicBackend(constructCtx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("initialize dynamic backend: %w", err)
 		}
-		dynamic = &namespace.Dynamic{
+		dynamic = &routing.Dynamic{
 			Backend:           backend,
 			BackendName:       cfg.Dynamic.BackendName(),
 			AllowDeleteBucket: cfg.Dynamic.AllowDeleteBucket,
 		}
-		log.Info().Str("backend", cfg.Dynamic.BackendName()).Msg("dynamic namespace ready")
+		log.Info().Str("backend", cfg.Dynamic.BackendName()).Msg("dynamic routing ready")
 	}
 
-	mounts := make([]namespace.Mount, 0, len(cfg.Mounts))
+	mounts := make([]routing.Mount, 0, len(cfg.Mounts))
 	for _, m := range cfg.Mounts {
 		backend, bucket, target, err := buildMountBackend(constructCtx, cfg, m)
 		if err != nil {
 			return nil, fmt.Errorf("initialize mount %q: %w", m.Name, err)
 		}
-		mounts = append(mounts, namespace.Mount{
+		mounts = append(mounts, routing.Mount{
 			Name:        m.Name,
 			Backend:     backend,
 			BackendName: m.BackendName(),
@@ -97,7 +97,7 @@ func buildResolver(cfg *config.Config) (*namespace.Resolver, error) {
 		})
 		log.Info().Str("bucket", m.Name).Str("backend", m.BackendName()).Str("target", target).Str("mode", m.Mode).Msg("static mount ready")
 	}
-	return namespace.New(mounts, dynamic), nil
+	return routing.New(mounts, dynamic), nil
 }
 
 func buildDynamicBackend(ctx context.Context, cfg *config.Config) (contracts.StorageBackend, error) {

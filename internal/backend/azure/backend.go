@@ -18,6 +18,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 	"github.com/fakeyanss/luxi/internal/backend/native"
+	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
@@ -27,7 +28,7 @@ type driver struct {
 }
 
 // New builds an Azure Blob client with an account Shared Key credential.
-func New(o native.Options) (contracts.StorageBackend, error) {
+func New(o config.ProviderSpec) (contracts.StorageBackend, error) {
 	if o.AccountName == "" || o.AccountKey == "" {
 		return nil, errors.New("azure: account_name and account_key are required")
 	}

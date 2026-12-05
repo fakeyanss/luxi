@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/fakeyanss/luxi/internal/domain"
+	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
 const (
@@ -24,7 +24,7 @@ type Mapper struct{}
 // used. A trailing slash denotes a directory-marker object and maps to the
 // directory itself.
 func (m Mapper) MapKey(key string) (string, bool, error) {
-	if err := domain.ValidateKey(key); err != nil {
+	if err := contracts.ValidateKey(key); err != nil {
 		return "", false, err
 	}
 	trimmed := strings.TrimSuffix(key, "/")
@@ -69,7 +69,7 @@ func (m Mapper) KeyFromRel(rel string, meta *Meta) (string, error) {
 	if meta != nil && meta.Dir {
 		key += "/"
 	}
-	if err := domain.ValidateKey(key); err != nil {
+	if err := contracts.ValidateKey(key); err != nil {
 		return "", err
 	}
 	return key, nil
@@ -77,7 +77,7 @@ func (m Mapper) KeyFromRel(rel string, meta *Meta) (string, error) {
 
 // MetaRel returns the relative path of the metadata entry for a data path.
 func (m Mapper) MetaRel(rel string) string {
-	return domain.MetaDir + "/" + rel
+	return contracts.MetaDir + "/" + rel
 }
 
 func hashPath(key string) string {

@@ -14,6 +14,7 @@ import (
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/credentials"
 	"github.com/fakeyanss/luxi/internal/backend/native"
+	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
@@ -24,7 +25,7 @@ type driver struct {
 
 // New constructs an OSS client with the backend's own static credentials. No
 // ambient credential chain (ECS RAM role, env vars, shared files) is consulted.
-func New(o native.Options) (contracts.StorageBackend, error) {
+func New(o config.ProviderSpec) (contracts.StorageBackend, error) {
 	if o.AccessKey == "" || o.SecretKey == "" {
 		return nil, errors.New("oss: access_key and secret_key are required")
 	}
@@ -38,7 +39,7 @@ func New(o native.Options) (contracts.StorageBackend, error) {
 	if o.Endpoint != "" {
 		cfg = cfg.WithEndpoint(o.Endpoint)
 	}
-	if o.DisableSSL {
+	if o.Insecure {
 		cfg = cfg.WithDisableSSL(true)
 	}
 	if o.HTTPClient != nil {

@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
-	"github.com/fakeyanss/luxi/internal/domain"
 	"github.com/google/uuid"
 )
 
@@ -53,7 +52,7 @@ func (b *Backend) CreateMultipartUpload(_ context.Context, bucket, key string, o
 		Initiated:    time.Now().UTC(),
 	}
 	if err := writeJSON(filepath.Join(dir, "upload.json"), cfg); err != nil {
-		return contracts.MultipartUpload{}, domain.MapError(err)
+		return contracts.MultipartUpload{}, contracts.MapError(err)
 	}
 	return contracts.MultipartUpload{UploadID: uploadID, Key: key, Initiated: cfg.Initiated}, nil
 }
@@ -68,7 +67,7 @@ func (b *Backend) UploadPart(_ context.Context, bucket, key, uploadID string, pa
 	}
 	tmp, err := os.CreateTemp(dir, ".part-*")
 	if err != nil {
-		return contracts.Part{}, domain.MapError(err)
+		return contracts.Part{}, contracts.MapError(err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
@@ -77,18 +76,18 @@ func (b *Backend) UploadPart(_ context.Context, bucket, key, uploadID string, pa
 	size, err := io.Copy(io.MultiWriter(tmp, hash), body)
 	if err != nil {
 		_ = tmp.Close()
-		return contracts.Part{}, domain.MapError(err)
+		return contracts.Part{}, contracts.MapError(err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return contracts.Part{}, domain.MapError(err)
+		return contracts.Part{}, contracts.MapError(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return contracts.Part{}, domain.MapError(err)
+		return contracts.Part{}, contracts.MapError(err)
 	}
 	partPath := filepath.Join(dir, partDataName(partNumber))
 	if err := os.Rename(tmpName, partPath); err != nil {
-		return contracts.Part{}, domain.MapError(err)
+		return contracts.Part{}, contracts.MapError(err)
 	}
 	sum := hash.Sum(nil)
 	pm := PartMeta{
@@ -99,7 +98,7 @@ func (b *Backend) UploadPart(_ context.Context, bucket, key, uploadID string, pa
 		Modified: time.Now().UTC(),
 	}
 	if err := writeJSON(filepath.Join(dir, partMetaName(partNumber)), pm); err != nil {
-		return contracts.Part{}, domain.MapError(err)
+		return contracts.Part{}, contracts.MapError(err)
 	}
 	return contracts.Part{
 		PartNumber:   partNumber,
@@ -115,7 +114,7 @@ func (b *Backend) CompleteMultipartUpload(_ context.Context, bucket, key, upload
 		return contracts.ObjectInfo{}, serr
 	}
 	if len(parts) == 0 {
-		return contracts.ObjectInfo{}, domain.InvalidArgument("multipart completion requires at least one part")
+		return contracts.ObjectInfo{}, contracts.InvalidArgument("multipart completion requires at least one part")
 	}
 	metas := make([]PartMeta, 0, len(parts))
 	last := 0
@@ -124,15 +123,15 @@ func (b *Backend) CompleteMultipartUpload(_ context.Context, bucket, key, upload
 			return contracts.ObjectInfo{}, err
 		}
 		if p.PartNumber <= last {
-			return contracts.ObjectInfo{}, domain.InvalidArgument("multipart parts must be in ascending order")
+			return contracts.ObjectInfo{}, contracts.InvalidArgument("multipart parts must be in ascending order")
 		}
 		last = p.PartNumber
 		pm, err := loadPartMeta(dir, p.PartNumber)
 		if err != nil {
-			return contracts.ObjectInfo{}, domain.InvalidArgument(fmt.Sprintf("part %d was not uploaded", p.PartNumber))
+			return contracts.ObjectInfo{}, contracts.InvalidArgument(fmt.Sprintf("part %d was not uploaded", p.PartNumber))
 		}
 		if p.ETag != "" && !etagMatches(p.ETag, pm.ETag) {
-			return contracts.ObjectInfo{}, domain.InvalidArgument(fmt.Sprintf("part %d ETag mismatch", p.PartNumber))
+			return contracts.ObjectInfo{}, contracts.InvalidArgument(fmt.Sprintf("part %d ETag mismatch", p.PartNumber))
 		}
 		metas = append(metas, pm)
 	}
@@ -146,11 +145,11 @@ func (b *Backend) CompleteMultipartUpload(_ context.Context, bucket, key, upload
 		return contracts.ObjectInfo{}, serr
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return contracts.ObjectInfo{}, domain.MapError(err)
+		return contracts.ObjectInfo{}, contracts.MapError(err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(full), ".luxi-tmp-*")
 	if err != nil {
-		return contracts.ObjectInfo{}, domain.MapError(err)
+		return contracts.ObjectInfo{}, contracts.MapError(err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
@@ -162,35 +161,35 @@ func (b *Backend) CompleteMultipartUpload(_ context.Context, bucket, key, upload
 		f, err := os.Open(partPath)
 		if err != nil {
 			_ = tmp.Close()
-			return contracts.ObjectInfo{}, domain.MapError(err)
+			return contracts.ObjectInfo{}, contracts.MapError(err)
 		}
 		n, err := io.Copy(tmp, f)
 		_ = f.Close()
 		if err != nil {
 			_ = tmp.Close()
-			return contracts.ObjectInfo{}, domain.MapError(err)
+			return contracts.ObjectInfo{}, contracts.MapError(err)
 		}
 		if n != pm.Size {
 			_ = tmp.Close()
-			return contracts.ObjectInfo{}, domain.InvalidArgument(fmt.Sprintf("part %d changed after upload", pm.Number))
+			return contracts.ObjectInfo{}, contracts.InvalidArgument(fmt.Sprintf("part %d changed after upload", pm.Number))
 		}
 		raw, err := hex.DecodeString(pm.MD5)
 		if err != nil {
 			_ = tmp.Close()
-			return contracts.ObjectInfo{}, domain.MapError(err)
+			return contracts.ObjectInfo{}, contracts.MapError(err)
 		}
 		_, _ = etagHash.Write(raw)
 		total += n
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return contracts.ObjectInfo{}, domain.MapError(err)
+		return contracts.ObjectInfo{}, contracts.MapError(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return contracts.ObjectInfo{}, domain.MapError(err)
+		return contracts.ObjectInfo{}, contracts.MapError(err)
 	}
 	if err := os.Rename(tmpName, full); err != nil {
-		return contracts.ObjectInfo{}, domain.MapError(err)
+		return contracts.ObjectInfo{}, contracts.MapError(err)
 	}
 
 	meta := newMeta()
@@ -228,7 +227,7 @@ func (b *Backend) ListParts(_ context.Context, bucket, key, uploadID string) (co
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return contracts.ListPartsResult{}, domain.MapError(err)
+		return contracts.ListPartsResult{}, contracts.MapError(err)
 	}
 	parts := make([]contracts.Part, 0, len(entries))
 	for _, entry := range entries {
@@ -259,13 +258,13 @@ func (b *Backend) ListMultipartUploads(_ context.Context, bucket string) ([]cont
 	if serr != nil {
 		return nil, serr
 	}
-	tmpRoot := filepath.Join(root, domain.MetaDir, ".tmp")
+	tmpRoot := filepath.Join(root, contracts.MetaDir, ".tmp")
 	entries, err := os.ReadDir(tmpRoot)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, domain.MapError(err)
+		return nil, contracts.MapError(err)
 	}
 	out := make([]contracts.MultipartUpload, 0, len(entries))
 	for _, entry := range entries {
@@ -286,39 +285,39 @@ func (b *Backend) ListMultipartUploads(_ context.Context, bucket string) ([]cont
 	return out, nil
 }
 
-func (b *Backend) uploadDir(bucket, uploadID string, create bool) (string, *domain.S3Error) {
+func (b *Backend) uploadDir(bucket, uploadID string, create bool) (string, *contracts.S3Error) {
 	if !uploadIDRE.MatchString(uploadID) {
-		return "", domain.InvalidArgument("invalid upload id")
+		return "", contracts.InvalidArgument("invalid upload id")
 	}
-	rel := domain.MetaDir + "/.tmp/" + uploadID
+	rel := contracts.MetaDir + "/.tmp/" + uploadID
 	dir, _, serr := b.safePath(bucket, rel, create)
 	if serr != nil {
 		return "", serr
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", domain.MapError(err)
+		return "", contracts.MapError(err)
 	}
 	return dir, nil
 }
 
-func (b *Backend) loadUpload(bucket, key, uploadID string) (uploadConfig, string, *domain.S3Error) {
+func (b *Backend) loadUpload(bucket, key, uploadID string) (uploadConfig, string, *contracts.S3Error) {
 	dir, serr := b.uploadDir(bucket, uploadID, false)
 	if serr != nil {
 		return uploadConfig{}, "", serr
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "upload.json"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return uploadConfig{}, "", domain.NewS3Error("NoSuchUpload", "the specified multipart upload does not exist", 404)
+		return uploadConfig{}, "", contracts.NewS3Error("NoSuchUpload", "the specified multipart upload does not exist", 404)
 	}
 	if err != nil {
-		return uploadConfig{}, "", domain.MapError(err)
+		return uploadConfig{}, "", contracts.MapError(err)
 	}
 	var cfg uploadConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return uploadConfig{}, "", domain.InvalidArgument("corrupt multipart upload state")
+		return uploadConfig{}, "", contracts.InvalidArgument("corrupt multipart upload state")
 	}
 	if cfg.Key != key {
-		return uploadConfig{}, "", domain.InvalidArgument("upload id does not match the requested key")
+		return uploadConfig{}, "", contracts.InvalidArgument("upload id does not match the requested key")
 	}
 	return cfg, dir, nil
 }
@@ -333,7 +332,7 @@ func (b *Backend) abortUpload(bucket, uploadID string) error {
 		return serr
 	}
 	if !isWithin(root, dir) {
-		return domain.AccessDenied("upload directory escapes bucket root")
+		return contracts.AccessDenied("upload directory escapes bucket root")
 	}
 	return os.RemoveAll(dir)
 }
@@ -350,9 +349,9 @@ func loadPartMeta(dir string, number int) (PartMeta, error) {
 	return pm, nil
 }
 
-func validatePartNumber(n int) *domain.S3Error {
+func validatePartNumber(n int) *contracts.S3Error {
 	if n < 1 || n > 10000 {
-		return domain.InvalidArgument("partNumber must be between 1 and 10000")
+		return contracts.InvalidArgument("partNumber must be between 1 and 10000")
 	}
 	return nil
 }

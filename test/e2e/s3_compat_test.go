@@ -21,8 +21,8 @@ import (
 	"github.com/fakeyanss/luxi/internal/auth"
 	"github.com/fakeyanss/luxi/internal/backend/local"
 	"github.com/fakeyanss/luxi/internal/config"
-	"github.com/fakeyanss/luxi/internal/namespace"
 	"github.com/fakeyanss/luxi/internal/observability"
+	"github.com/fakeyanss/luxi/internal/routing"
 	"github.com/rs/zerolog"
 )
 
@@ -45,7 +45,7 @@ func newEnv(t *testing.T) (*s3.Client, *httptest.Server, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolver := namespace.New(nil, &namespace.Dynamic{
+	resolver := routing.New(nil, &routing.Dynamic{
 		Backend: backend, BackendName: "local", AllowDeleteBucket: true,
 	})
 	handler := api.NewHandler(api.Dependencies{
