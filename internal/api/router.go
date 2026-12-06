@@ -140,19 +140,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, state *requestState) *contracts.S3Error {
-	escaped := r.URL.EscapedPath()
-	if escaped == "" || escaped == "/" {
+	bucket, escapedKey, virtual, serr := requestScope(r, h.current().Config.Server.VirtualHostDomains)
+	if serr != nil {
+		return serr
+	}
+	if virtual {
+		if escapedKey == "" {
+			return h.handleBucket(w, r, state, bucket)
+		}
+		return h.handleObject(w, r, state, bucket, escapedKey)
+	}
+	if bucket == "" {
 		if r.Method != http.MethodGet {
 			return contracts.NotImplemented("method is not supported on the service root")
 		}
 		return h.listBuckets(w, r, state)
 	}
-	rest := strings.TrimPrefix(escaped, "/")
-	parts := strings.SplitN(rest, "/", 2)
-	if len(parts) == 1 || parts[1] == "" {
-		return h.handleBucket(w, r, state, parts[0])
+	if escapedKey == "" {
+		return h.handleBucket(w, r, state, bucket)
 	}
-	return h.handleObject(w, r, state, parts[0], parts[1])
+	return h.handleObject(w, r, state, bucket, escapedKey)
 }
 
 func (h *Handler) resolve(bucket string, state *requestState, write bool) (routing.Target, *contracts.S3Error) {

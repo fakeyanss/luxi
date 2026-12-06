@@ -128,6 +128,57 @@ func TestListObjectsV1Pagination(t *testing.T) {
 	}
 }
 
+func TestVirtualHostStyleDispatch(t *testing.T) {
+	srv := newTestServerWith(t, func(cfg *config.Config) {
+		cfg.Server.VirtualHostDomains = []string{"s3.example.test"}
+	})
+	defer srv.Close()
+	client := srv.Client()
+	if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/virtual-bucket", "", nil); status != http.StatusOK {
+		t.Fatalf("CreateBucket status = %d", status)
+	}
+
+	req, err := http.NewRequest(http.MethodPut, srv.URL+"/hello.txt", strings.NewReader("via-host"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "virtual-bucket.s3.example.test"
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("virtual host PUT status = %d", resp.StatusCode)
+	}
+
+	status, body, _ := request(t, client, http.MethodGet, srv.URL+"/virtual-bucket/hello.txt", "", nil)
+	if status != http.StatusOK || body != "via-host" {
+		t.Fatalf("path-style readback = %d %q", status, body)
+	}
+}
+
+func TestListObjectsRejectsMultiCharacterDelimiter(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/test-bucket", "", nil); status != http.StatusOK {
+		t.Fatalf("CreateBucket status = %d", status)
+	}
+
+	for _, delimiter := range []string{"//", "::"} {
+		status, body, _ := request(t, client, http.MethodGet, srv.URL+"/test-bucket?delimiter="+url.QueryEscape(delimiter), "", nil)
+		if status != http.StatusBadRequest || !strings.Contains(body, "delimiter must be a single character") {
+			t.Fatalf("delimiter %q = %d %s", delimiter, status, body)
+		}
+	}
+	// A single multi-byte character is still one character per the S3 spec.
+	status, _, _ := request(t, client, http.MethodGet, srv.URL+"/test-bucket?delimiter="+url.QueryEscape("／"), "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("single multi-byte delimiter status = %d", status)
+	}
+}
+
 func TestCopyObject(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()

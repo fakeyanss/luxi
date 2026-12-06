@@ -37,15 +37,16 @@ type Config struct {
 
 // ServerConfig controls the HTTP listener and request limits.
 type ServerConfig struct {
-	Addr           string        `yaml:"addr"`
-	ReadTimeout    string        `yaml:"read_timeout"`
-	WriteTimeout   string        `yaml:"write_timeout"`
-	MaxBodySize    int64         `yaml:"max_body_size"`
-	SkipAuth       bool          `yaml:"skip_auth"`
-	MetricsEnabled bool          `yaml:"metrics_enabled"`
-	PprofEnabled   bool          `yaml:"pprof_enabled"`
-	ReadTimeoutD   time.Duration `yaml:"-"`
-	WriteTimeoutD  time.Duration `yaml:"-"`
+	Addr               string        `yaml:"addr"`
+	ReadTimeout        string        `yaml:"read_timeout"`
+	WriteTimeout       string        `yaml:"write_timeout"`
+	MaxBodySize        int64         `yaml:"max_body_size"`
+	SkipAuth           bool          `yaml:"skip_auth"`
+	VirtualHostDomains []string      `yaml:"virtual_host_domains,omitempty"`
+	MetricsEnabled     bool          `yaml:"metrics_enabled"`
+	PprofEnabled       bool          `yaml:"pprof_enabled"`
+	ReadTimeoutD       time.Duration `yaml:"-"`
+	WriteTimeoutD      time.Duration `yaml:"-"`
 }
 
 // LogConfig controls structured logging.

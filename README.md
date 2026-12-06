@@ -19,9 +19,10 @@ English: [README.en.md](README.en.md) · 设计大纲见 [docs/design.md](docs/d
 
 **S3 协议网关**
 
+- 寻址：path-style，以及基于 `server.virtual_host_domains` 白名单的 virtual-host-style（DNS 通配解析与 TLS 证书由部署环境准备）
 - 桶操作：CreateBucket、HeadBucket、DeleteBucket、ListBuckets
 - 对象操作：PutObject、GetObject、HeadObject、DeleteObject、DeleteObjects、CopyObject
-- 列举：ListObjects V1（marker 分页）、ListObjects V2（continuation-token 分页）、delimiter / common prefixes
+- 列举：ListObjects V1（marker 分页）、ListObjects V2（continuation-token 分页）、单字符 delimiter / common prefixes
 - 传输：Range 单段读取、If-Match / If-None-Match 等条件头、`aws-chunked` 流式上传
 - Multipart：CreateMultipartUpload、UploadPart、CompleteMultipartUpload、AbortMultipartUpload、ListParts、ListMultipartUploads
 - Presigned URL：query SigV4 校验，含过期时间与参数篡改检测
@@ -84,6 +85,8 @@ curl http://127.0.0.1:9000/hello-bucket?list-type=2
 ```yaml
 server:
   skip_auth: false
+  # 使用 virtual-host-style 时配置域名白名单；DNS 与证书在 luxi 之外准备
+  # virtual_host_domains: ["s3.example.com"]
 
 identities:
   - access_key: "${LUXI_ACCESS_KEY}"
@@ -188,14 +191,14 @@ CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt
 
 `make e2e` 用 `skip_auth: true` 的临时配置拉起真实进程，通过 curl 覆盖 healthz、metrics、建桶、V1/V2 列举、Put/Get/Range、CopyObject、Multipart、删对象和删桶。`make e2e-nfs` 用同一套检查验证 NFS 后端（测试环境没有真实 NFS 服务，因此 `verify_mount: false`，目录由临时目录充当）。
 
-`test/e2e/s3_compat_test.go` 是 HTTP 层端到端测试（由 `make test` 覆盖）：用 AWS SDK for Go v2 的 `s3.Client` 打真实 luxi handler，走完整 SigV4 流程，覆盖桶/对象生命周期、用户元数据、Range、条件头、V1/V2 列举、CopyObject、DeleteObjects、multipart 完整生命周期，以及 presigned PUT/GET。不再依赖 Python / boto3 / 虚拟环境。单元测试另用 AWS SDK 签名请求验证 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 验签。
+`test/e2e/s3_compat_test.go` 是 HTTP 层端到端测试（由 `make test` 覆盖）：用 AWS SDK for Go v2 的 `s3.Client` 打真实 luxi handler，走完整 SigV4 流程，覆盖桶/对象生命周期、用户元数据、Range、条件头、V1/V2 列举、CopyObject、DeleteObjects、multipart 完整生命周期，以及 presigned PUT/GET。另有一例用 SDK 的 virtual-host 寻址验证 Host 解析与 SigV4 签名（本地 transport 改写目标地址，无需通配 DNS）。不再依赖 Python / boto3 / 虚拟环境。单元测试另用 AWS SDK 签名请求验证 URI 编码、query 排序、签名篡改拒绝和 `aws-chunked` 验签。
 
 `internal/providers/native_protocol_test.go` 与 `native_protocol_head_test.go` 用 `httptest` 为每个原生 provider 做线协议断言：验证 OSS 的 `OSS4-HMAC-SHA256`、COS 的 `q-sign-algorithm`、TOS 的 `TOS4-HMAC-SHA256`、BOS 的 `bce-auth-v1`、Azure 的 `SharedKey`、GCS 的 JSON API 路径，以及 MinIO 的 `AWS4-HMAC-SHA256`，并确认这些请求没有携带 `x-amz-*` 头（MinIO 除外，其对象层原生协议即 S3）。`native` 层另有内存驱动单测覆盖 multipart 仿真、CopyObject 条件与 staging key 隐藏。
 
 ### 已知边界
 
-- 只支持 path-style 请求，虚拟 host-style 未实现。
-- 单字节 delimiter、单段 Range；多段 Range 返回 `InvalidArgument`。
+- virtual-host-style 需配置 `server.virtual_host_domains` 白名单；通配 DNS 与 TLS 证书由部署环境准备，luxi 不参与域名解析。
+- delimiter 按 S3 规范限定单个字符；多段 Range 返回 `InvalidArgument`（S3 无多段 GetObject 接口，网关只能多次读取后端，故不提供）。
 - 本地后端禁止跟随指向 bucket root 之外的符号链接；列举时跳过所有符号链接。
 - 动态区只归属一个 backend；静态 mount 优先，创建同名 bucket 返回 `BucketAlreadyExists`。
 - `.luxi_meta` 是可整体删除的元数据镜像；删掉后数据仍可读，ETag 会按 size 变化按需重算。

@@ -483,7 +483,7 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 
 单元测试另覆盖 SigV4 官方向量、URI 编码与 query 排序、签名篡改拒绝、`aws-chunked` 验签、key↔path 互转、错误码映射、multipart staging 隐藏。
 
-**仍未覆盖**（诚实边界）：各云厂商真实账号 / 私有端点未联调；5GB 大文件未实跑；本机未安装 AWS CLI / mc / rclone，未直接实跑这三类客户端；virtual-host-style 寻址、多段 Range 未实现。详见 README "已知边界"。
+**仍未覆盖**（诚实边界）：各云厂商真实账号 / 私有端点未联调；5GB 大文件未实跑；本机未安装 AWS CLI / mc / rclone，未直接实跑这三类客户端；多段 Range 未实现（S3 无对应 API）。virtual-host-style 已实现，由 `server.virtual_host_domains` 白名单控制，通配 DNS 与 TLS 证书属部署侧准备。详见 README "已知边界"。
 
 ### 11.7 里程碑状态
 
@@ -498,7 +498,7 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 
 ### 11.8 仍待办
 
-不改动第 1 节 "非目标" 清单。~~接入 CI 跑 `make all` + `make compat` + `make e2e-*`~~ → **已接入**：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 时跑 gofmt 检查、`make all`（test + vet + build）、`go test -race ./...`、`make e2e` 与 `make e2e-nfs`。重复的 `compat` / `e2e-backends` / `e2e-providers` 目标已移除，它们本来就是 `go test ./...` 的子集。仍待办（工程层面的后续项，不是新功能承诺）：在具备凭证的环境做各厂商真实联调与 5GB 大文件实测；补装 AWS CLI / mc / rclone 做第三方客户端实测；按需评估 virtual-host-style 与多段 Range。
+不改动第 1 节 "非目标" 清单。~~接入 CI 跑 `make all` + `make compat` + `make e2e-*`~~ → **已接入**：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 时跑 gofmt 检查、`make all`（test + vet + build）、`go test -race ./...`、`make e2e` 与 `make e2e-nfs`。重复的 `compat` / `e2e-backends` / `e2e-providers` 目标已移除，它们本来就是 `go test ./...` 的子集。仍待办（工程层面的后续项，不是新功能承诺）：在具备凭证的环境做各厂商真实联调与 5GB 大文件实测；补装 AWS CLI / mc / rclone 做第三方客户端实测；在真实域名环境验证 virtual-host-style 的部署配置；按需评估多段 Range。
 
 ### 11.9 模块收敛（结构修订，功能不变）
 

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
 	"github.com/fakeyanss/luxi/internal/routing"
@@ -155,8 +156,15 @@ func (h *Handler) collectListObjects(r *http.Request, state *requestState, bucke
 		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, serr
 	}
 	delimiter := q.Get("delimiter")
-	if delimiter != "" && !target.Backend.Capability().ListDelimiter {
-		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, contracts.NotImplemented("delimiter listing is not supported by this backend")
+	if delimiter != "" {
+		// S3 defines delimiter as a single character. Multi-character values
+		// have no portable semantics across backends, so reject them here.
+		if utf8.RuneCountInString(delimiter) != 1 {
+			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, contracts.InvalidArgument("delimiter must be a single character")
+		}
+		if !target.Backend.Capability().ListDelimiter {
+			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, contracts.NotImplemented("delimiter listing is not supported by this backend")
+		}
 	}
 	maxKeys := 1000
 	if raw := q.Get("max-keys"); raw != "" {
