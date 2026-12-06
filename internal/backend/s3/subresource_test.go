@@ -40,7 +40,7 @@ func TestBucketSubresourcePassthrough(t *testing.T) {
 				t.Errorf("lifecycle body = %q", body)
 			}
 			w.WriteHeader(http.StatusOK)
-		case r.Method == http.MethodDelete && query == "tagging":
+		case r.Method == http.MethodDelete && query == "lifecycle":
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
@@ -58,7 +58,7 @@ func TestBucketSubresourcePassthrough(t *testing.T) {
 	if err := b.PutBucketSubresource(ctx, "b1", "lifecycle", strings.NewReader("<LifecycleConfiguration/>"), 24, "application/xml"); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.DeleteBucketSubresource(ctx, "b1", "tagging"); err != nil {
+	if err := b.DeleteBucketSubresource(ctx, "b1", "lifecycle"); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 3 {
@@ -74,7 +74,9 @@ func TestBucketSubresourceNotFoundMapping(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "NoSuchBucketPolicy") {
 		t.Fatalf("missing policy error = %v", err)
 	}
-	if b.SupportsBucketSubresource("versioning") {
-		t.Fatal("versioning must not be forwarded")
+	for _, name := range []string{"versioning", "tagging", "acl"} {
+		if b.SupportsBucketSubresource(name) {
+			t.Fatalf("%s must not be forwarded", name)
+		}
 	}
 }

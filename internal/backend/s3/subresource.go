@@ -20,11 +20,13 @@ import (
 // serialize it differently, and a passthrough should not reinterpret it.
 const maxSubresourceSize = 5 << 20
 
+// Only configuration that the gateway itself does not interpret is forwarded.
+// ACL is excluded because access control stays with the identity whitelist;
+// tagging is excluded because bucket tags are consumed by billing and
+// lifecycle rules upstream, so a silent passthrough would mix taxonomies.
 var bucketSubresources = map[string]bool{
-	"acl":       true,
 	"policy":    true,
 	"lifecycle": true,
-	"tagging":   true,
 }
 
 func (b *Backend) SupportsBucketSubresource(name string) bool {
