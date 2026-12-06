@@ -23,8 +23,9 @@ English: [README.en.md](README.en.md) · 设计大纲见 [docs/design.md](docs/d
 - 桶操作：CreateBucket、HeadBucket、DeleteBucket、ListBuckets
 - 对象操作：PutObject、GetObject、HeadObject、DeleteObject、DeleteObjects（quiet 模式）、CopyObject
 - 列举：ListObjects V1（marker 分页）、ListObjects V2（continuation-token 分页）、单字符 delimiter / common prefixes、`encoding-type=url`、`max-keys=0`
-- 传输：Range 单段读取、If-Match / If-None-Match 等条件头、`aws-chunked` 流式上传
-- Multipart：CreateMultipartUpload、UploadPart、CompleteMultipartUpload、AbortMultipartUpload、ListParts、ListMultipartUploads
+- 传输：Range 单段读取、If-Match / If-None-Match 等条件头、`aws-chunked` 流式上传（三种载荷模式，含 trailer 签名与 trailer 校验和：CRC32 / CRC32C / CRC64NVME / SHA1 / SHA256）
+- 完整性：`Content-MD5` 与 `x-amz-checksum-*` 在读取时校验，不匹配返回 `BadDigest`，不会落下半个对象
+- Multipart：CreateMultipartUpload、UploadPart、UploadPartCopy、CompleteMultipartUpload、AbortMultipartUpload、ListParts（`part-number-marker` / `max-parts`）、ListMultipartUploads（`prefix` / `delimiter` / `key-marker` / `upload-id-marker` / `max-uploads`）
 - Presigned URL：query SigV4 校验，含过期时间与参数篡改检测
 
 **鉴权与安全**
@@ -39,7 +40,7 @@ English: [README.en.md](README.en.md) · 设计大纲见 [docs/design.md](docs/d
 - 静态 mount 优先 + 单后端动态区兜底；只读 mount 返回 `403 AccessDenied`
 - local：原生目录结构，元数据集中放在 bucket 根下的 `.luxi_meta` 镜像树
 - NFS：复用文件系统布局，额外提供启动挂载校验、瞬时错误（ESTALE / EIO / 超时）有界重试
-- WebDAV：MKCOL / PROPFIND / GET / HEAD / PUT / DELETE；不支持的能力由 capability 返回 `501`
+- WebDAV：MKCOL / PROPFIND / GET / HEAD / PUT / DELETE / COPY；Range、条件头与 CopyObject 直接透传给上游，不支持的能力由 capability 返回 `501`
 - 具名原生对象存储 provider（官方 Go SDK，各自协议）：
   - 阿里云 OSS（V4 签名 / `x-oss-*`）、腾讯云 COS（q-sign-algorithm）、火山引擎 TOS（TOS4 签名 / `x-tos-*`）、百度云 BOS（BCE 签名 / `x-bce-*`）
   - Google Cloud Storage（JSON API）、Azure Blob（Shared Key / `x-ms-*`）
@@ -203,4 +204,7 @@ CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt
 - 动态区只归属一个 backend；静态 mount 优先，创建同名 bucket 返回 `BucketAlreadyExists`。
 - `.luxi_meta` 是可整体删除的元数据镜像；删掉后数据仍可读，ETag 会按 size 变化按需重算。
 - 通用 S3 后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。对非 `io.Seeker` 输入，PutObject / UploadPart 返回的大小为 0，Head / Get / List 返回准确大小。
-- WebDAV 后端不支持 Range、条件头、CopyObject、multipart 和 delimiter 列举，能力位会如实返回 `501`。
+- WebDAV 后端支持 Range、条件头、CopyObject（COPY 方法）和 DeleteObjects；不支持 multipart 与 delimiter 列举，能力位会如实返回 `501`。CopyObject 的 `x-amz-metadata-directive: REPLACE` 无法在 WebDAV 上表达，返回 `501`。
+- 未实现的桶/对象子资源（`?acl`、`?tagging`、`?versioning`、`?policy`、`?versions` 等）在进入后端之前就返回 `501`，不会被当成普通读写；`?location` 按 us-east-1 返回空的 `LocationConstraint`。
+- POST Object 表单直传（浏览器表单、presigned POST policy）未实现，返回 `501`。
+- 校验和只在写入时校验，不落库：后续 Get / Head 不返回 `x-amz-checksum-*`。

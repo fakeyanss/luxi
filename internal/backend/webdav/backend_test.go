@@ -85,9 +85,46 @@ func (f *fakeDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		if status, precondition := evaluatePreconditions(r, file); !precondition {
+			w.WriteHeader(status)
+			return
+		}
 		applyFileHeaders(w.Header(), file)
+		if raw := r.Header.Get("Range"); raw != "" {
+			start, end, ok := parseTestRange(raw, int64(len(file.data)))
+			if !ok {
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", len(file.data)))
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(file.data)))
+			w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(file.data[start : end+1])
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(file.data)
+
+	case "COPY":
+		src := f.files[p]
+		if src == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		dst, err := url.Parse(r.Header.Get("Destination"))
+		if err != nil || dst.Path == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if f.files[dst.Path] != nil && strings.EqualFold(r.Header.Get("Overwrite"), "F") {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		h := src.header.Clone()
+		h.Set("ETag", fmt.Sprintf(`"etag-%d"`, len(f.files)+1))
+		f.files[dst.Path] = &davFile{data: append([]byte(nil), src.data...), header: h}
+		w.WriteHeader(http.StatusCreated)
 
 	case "PUT":
 		data, err := io.ReadAll(r.Body)
@@ -182,6 +219,72 @@ func (f *fakeDAV) multistatus(paths []string) string {
 	return b.String()
 }
 
+// evaluatePreconditions applies If-Match / If-None-Match / If-Modified-Since /
+// If-Unmodified-Since the way a WebDAV server would. It returns a status and
+// false when the request must not be served.
+func evaluatePreconditions(r *http.Request, file *davFile) (int, bool) {
+	if raw := r.Header.Get("If-Match"); raw != "" && !etagMatches(raw, file) {
+		return http.StatusPreconditionFailed, false
+	}
+	if raw := r.Header.Get("If-None-Match"); raw != "" && etagMatches(raw, file) {
+		return http.StatusNotModified, false
+	}
+	if raw := r.Header.Get("If-Modified-Since"); raw != "" {
+		if t, err := http.ParseTime(raw); err == nil && !testModTime.After(t) {
+			return http.StatusNotModified, false
+		}
+	}
+	if raw := r.Header.Get("If-Unmodified-Since"); raw != "" {
+		if t, err := http.ParseTime(raw); err == nil && testModTime.After(t) {
+			return http.StatusPreconditionFailed, false
+		}
+	}
+	return http.StatusOK, true
+}
+
+func etagMatches(value string, file *davFile) bool {
+	if value == "*" {
+		return true
+	}
+	return strings.Trim(value, `"`) == strings.Trim(file.header.Get("ETag"), `"`)
+}
+
+// parseTestRange parses a single bytes range for the fake server.
+func parseTestRange(raw string, size int64) (int64, int64, bool) {
+	if !strings.HasPrefix(raw, "bytes=") {
+		return 0, 0, false
+	}
+	parts := strings.SplitN(strings.TrimPrefix(raw, "bytes="), "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	if parts[0] == "" {
+		n, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || n <= 0 {
+			return 0, 0, false
+		}
+		if n > size {
+			n = size
+		}
+		return size - n, size - 1, true
+	}
+	start, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || start < 0 || start >= size {
+		return 0, 0, false
+	}
+	end := size - 1
+	if parts[1] != "" {
+		end, err = strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || end < start {
+			return 0, 0, false
+		}
+		if end >= size {
+			end = size - 1
+		}
+	}
+	return start, end, true
+}
+
 func applyFileHeaders(h http.Header, f *davFile) {
 	h.Set("Content-Type", f.header.Get("Content-Type"))
 	h.Set("ETag", f.header.Get("ETag"))
@@ -260,10 +363,10 @@ func TestCapability(t *testing.T) {
 	want := contracts.Capability{
 		CreateBucket:  true,
 		DeleteBucket:  true,
-		Range:         false,
-		Conditional:   false,
-		Copy:          false,
-		DeleteMulti:   false,
+		Range:         true,
+		Conditional:   true,
+		Copy:          true,
+		DeleteMulti:   true,
 		Multipart:     false,
 		ListDelimiter: false,
 		PresignProxy:  false,
@@ -483,11 +586,85 @@ func TestUnsupportedRequestFeatures(t *testing.T) {
 	if _, err := b.PutObject(ctx, "feature-bucket", "key", strings.NewReader("x"), contracts.PutObjectOptions{}); err != nil {
 		t.Fatalf("PutObject: %v", err)
 	}
-	_, err := b.GetObject(ctx, "feature-bucket", "key", contracts.GetObjectRequest{
-		Range: &contracts.RangeSpec{Start: 0, End: 0},
-	})
+	_, err := b.ListObjects(ctx, contracts.ListObjectsRequest{Bucket: "feature-bucket", Delimiter: "/"})
 	assertS3Code(t, err, "NotImplemented")
-	_, err = b.ListObjects(ctx, contracts.ListObjectsRequest{Bucket: "feature-bucket", Delimiter: "/"})
+	_, err = b.CreateMultipartUpload(ctx, "feature-bucket", "key", contracts.PutObjectOptions{})
+	assertS3Code(t, err, "NotImplemented")
+}
+
+func TestRangeAndConditionalRequests(t *testing.T) {
+	_, srv := newServer(t, false)
+	b := newBackend(t, srv, "", "")
+	ctx := context.Background()
+	if err := b.CreateBucket(ctx, "range-bucket"); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+	if _, err := b.PutObject(ctx, "range-bucket", "key", strings.NewReader("0123456789"), contracts.PutObjectOptions{}); err != nil {
+		t.Fatalf("PutObject: %v", err)
+	}
+
+	res, err := b.GetObject(ctx, "range-bucket", "key", contracts.GetObjectRequest{
+		Range: &contracts.RangeSpec{Start: 2, End: 5},
+	})
+	if err != nil {
+		t.Fatalf("ranged GetObject: %v", err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if string(body) != "2345" {
+		t.Fatalf("range body = %q", body)
+	}
+	if res.ContentRange != "bytes 2-5/10" {
+		t.Fatalf("ContentRange = %q", res.ContentRange)
+	}
+
+	info, err := b.HeadObject(ctx, "range-bucket", "key")
+	if err != nil {
+		t.Fatalf("HeadObject: %v", err)
+	}
+	_, err = b.GetObject(ctx, "range-bucket", "key", contracts.GetObjectRequest{IfMatch: `"stale"`})
+	assertS3Code(t, err, "PreconditionFailed")
+
+	_, err = b.GetObject(ctx, "range-bucket", "key", contracts.GetObjectRequest{IfNoneMatch: info.ETag})
+	assertS3Code(t, err, "NotModified")
+
+	// The resource was modified after this date, so the request must be served.
+	modifiedSince := info.ModTime.Add(-time.Hour)
+	res2, err := b.GetObject(ctx, "range-bucket", "key", contracts.GetObjectRequest{IfModifiedSince: &modifiedSince})
+	if err != nil {
+		t.Fatalf("If-Modified-Since GET: %v", err)
+	}
+	_ = res2.Body.Close()
+
+	_, err = b.GetObject(ctx, "range-bucket", "key", contracts.GetObjectRequest{
+		Range: &contracts.RangeSpec{Start: 100, End: 200},
+	})
+	assertS3Code(t, err, "InvalidRange")
+}
+
+func TestCopyObjectUsesWebDAVCopy(t *testing.T) {
+	_, srv := newServer(t, false)
+	b := newBackend(t, srv, "", "")
+	ctx := context.Background()
+	if err := b.CreateBucket(ctx, "copy-bucket"); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+	if _, err := b.PutObject(ctx, "copy-bucket", "source.txt", strings.NewReader("payload"), contracts.PutObjectOptions{ContentType: "text/plain"}); err != nil {
+		t.Fatalf("PutObject: %v", err)
+	}
+	info, err := b.CopyObject(ctx, "copy-bucket", "source.txt", "copy-bucket", "dest.txt", contracts.CopyObjectOptions{})
+	if err != nil {
+		t.Fatalf("CopyObject: %v", err)
+	}
+	if info.Size != int64(len("payload")) {
+		t.Fatalf("copied size = %d", info.Size)
+	}
+	if info.ContentType != "text/plain" {
+		t.Fatalf("copied content type = %q", info.ContentType)
+	}
+	_, err = b.CopyObject(ctx, "copy-bucket", "source.txt", "copy-bucket", "dest.txt", contracts.CopyObjectOptions{
+		ReplaceMetadata: true,
+	})
 	assertS3Code(t, err, "NotImplemented")
 }
 

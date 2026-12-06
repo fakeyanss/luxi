@@ -140,6 +140,12 @@ func TestMultipartEmulationLifecycle(t *testing.T) {
 	if len(uploads) != 1 || uploads[0].UploadID != up.UploadID {
 		t.Fatalf("ListMultipartUploads = %+v", uploads)
 	}
+	if uploads[0].Key != "final.bin" {
+		t.Fatalf("ListMultipartUploads key = %q, want final.bin", uploads[0].Key)
+	}
+	if uploads[0].Initiated.IsZero() {
+		t.Fatal("ListMultipartUploads initiation time is missing")
+	}
 
 	// Staging objects must never leak into a client listing.
 	listed, err := b.ListObjects(ctx, contracts.ListObjectsRequest{Bucket: "b"})
@@ -164,6 +170,9 @@ func TestMultipartEmulationLifecycle(t *testing.T) {
 	}
 	if info.ContentType != "application/octet-stream" || info.UserMeta["X"] != "1" {
 		t.Fatalf("initiation metadata lost: %+v", info)
+	}
+	if _, leaked := info.UserMeta[uploadKeyMeta]; leaked {
+		t.Fatalf("gateway bookkeeping leaked into metadata: %+v", info.UserMeta)
 	}
 	// Parts are cleaned up after completion.
 	for k := range d.objects {

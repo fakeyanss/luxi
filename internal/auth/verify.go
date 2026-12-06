@@ -20,15 +20,23 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/fakeyanss/luxi/internal/checksum"
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
 const (
-	authPrefix      = "AWS4-HMAC-SHA256 "
-	emptySHA256     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	streamingSHA256 = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD"
-	maxClockSkew    = 15 * time.Minute
+	authPrefix  = "AWS4-HMAC-SHA256 "
+	emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+	// The three aws-chunked payload modes. Current AWS SDKs default to a
+	// trailing checksum, so the trailer variants are the common case, not an
+	// exotic one.
+	streamingSHA256          = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD"
+	streamingSHA256Trailer   = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER"
+	streamingUnsignedTrailer = "STREAMING-UNSIGNED-PAYLOAD-TRAILER"
+
+	maxClockSkew = 15 * time.Minute
 )
 
 var hashRE = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
@@ -391,10 +399,18 @@ func (v *Verifier) wrapBody(r *http.Request, p authParts, id config.IdentityConf
 	switch payloadHash {
 	case streamingSHA256:
 		key := signingKey(id.SecretKey, p.Date, p.Region)
-		return newChunkedReader(r.Body, key, p.Signature, p.Date+"/"+p.Region+"/s3/aws4_request", r.Header.Get("X-Amz-Date")), nil
+		return newChunkedReader(r.Body, chunkSigned, key, p.Signature, streamScope(p), r.Header.Get("X-Amz-Date"), "")
+	case streamingSHA256Trailer:
+		key := signingKey(id.SecretKey, p.Date, p.Region)
+		return newChunkedReader(r.Body, chunkSignedTrailer, key, p.Signature, streamScope(p), r.Header.Get("X-Amz-Date"), trailingChecksumAlgorithm(r.Header))
+	case streamingUnsignedTrailer:
+		return newChunkedReader(r.Body, chunkUnsignedTrailer, nil, "", "", "", trailingChecksumAlgorithm(r.Header))
 	case "UNSIGNED-PAYLOAD":
 		return r.Body, nil
 	default:
+		if strings.HasPrefix(payloadHash, "STREAMING-") {
+			return nil, contracts.InvalidArgument("unsupported x-amz-content-sha256 streaming mode")
+		}
 		if !hashRE.MatchString(payloadHash) {
 			return r.Body, nil
 		}
@@ -404,6 +420,22 @@ func (v *Verifier) wrapBody(r *http.Request, p authParts, id config.IdentityConf
 		}
 		return &verifyingReadCloser{inner: r.Body, want: want}, nil
 	}
+}
+
+func streamScope(p authParts) string {
+	return p.Date + "/" + p.Region + "/s3/aws4_request"
+}
+
+// trailingChecksumAlgorithm returns the algorithm announced for a trailing
+// checksum. x-amz-trailer carries the header name; x-amz-sdk-checksum-algorithm
+// carries the bare algorithm. Both are set by the AWS SDKs.
+func trailingChecksumAlgorithm(header http.Header) string {
+	if name := header.Get("X-Amz-Trailer"); name != "" {
+		if algo, ok := checksum.FromHeaderName(name); ok {
+			return algo
+		}
+	}
+	return header.Get("X-Amz-Sdk-Checksum-Algorithm")
 }
 
 func signatureMismatch(reason string) *contracts.S3Error {

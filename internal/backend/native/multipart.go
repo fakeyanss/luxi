@@ -22,7 +22,12 @@ import (
 // is kept, so the gateway stays stateless and any luxi instance can resume an
 // upload started on another.
 
-const stagingPrefix = ".luxi-mpu/"
+const (
+	stagingPrefix = ".luxi-mpu/"
+	// uploadKeyMeta stores the destination key on the staging marker object, so
+	// ListMultipartUploads can report the key without any local state.
+	uploadKeyMeta = "luxi-mpu-key"
+)
 
 func stagingKey(uploadID string, part int) string {
 	return fmt.Sprintf("%s%s/%08d", stagingPrefix, uploadID, part)
@@ -47,6 +52,12 @@ func (b *adapter) CreateMultipartUpload(ctx context.Context, bucket, key string,
 	}
 	// A zero-length marker object carries the metadata the S3 client supplied
 	// at initiation, so CompleteMultipartUpload can restore it.
+	meta := CloneMeta(opts.UserMeta)
+	if meta == nil {
+		meta = make(map[string]string, 1)
+	}
+	meta[uploadKeyMeta] = key
+	opts.UserMeta = meta
 	if _, err := b.p.PutObject(ctx, bucket, stagingMetaKey(id), strings.NewReader(""), opts); err != nil {
 		return contracts.MultipartUpload{}, err
 	}
@@ -82,6 +93,8 @@ func (b *adapter) CompleteMultipartUpload(ctx context.Context, bucket, key, uplo
 	if info, err := b.p.HeadObject(ctx, bucket, stagingMetaKey(uploadID)); err == nil {
 		meta.ContentType = info.ContentType
 		meta.UserMeta = CloneMeta(info.UserMeta)
+		// The destination key is gateway bookkeeping, not client metadata.
+		delete(meta.UserMeta, uploadKeyMeta)
 		meta.StorageClass = info.StorageClass
 	}
 
@@ -156,7 +169,16 @@ func (b *adapter) ListMultipartUploads(ctx context.Context, bucket string) ([]co
 			continue
 		}
 		seen[id] = true
-		uploads = append(uploads, contracts.MultipartUpload{UploadID: id})
+		// The destination key and creation time live on the staging marker.
+		info, err := b.p.HeadObject(ctx, bucket, stagingMetaKey(id))
+		if err != nil {
+			continue
+		}
+		uploads = append(uploads, contracts.MultipartUpload{
+			UploadID:  id,
+			Key:       info.UserMeta[uploadKeyMeta],
+			Initiated: info.ModTime,
+		})
 	}
 	return uploads, nil
 }

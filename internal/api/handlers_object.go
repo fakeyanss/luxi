@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
 	"github.com/fakeyanss/luxi/internal/routing"
@@ -23,12 +22,15 @@ func (h *Handler) handleObject(w http.ResponseWriter, r *http.Request, state *re
 	if serr := checkBucketAccess(bucket, state); serr != nil {
 		return serr
 	}
+	q := r.URL.Query()
+	if serr := rejectUnsupportedObjectSubresource(r.Method, q); serr != nil {
+		return serr
+	}
 	write := r.Method == http.MethodPut || r.Method == http.MethodDelete || r.Method == http.MethodPost
 	target, serr := h.resolve(bucket, state, write)
 	if serr != nil {
 		return serr
 	}
-	q := r.URL.Query()
 	uploadID := q.Get("uploadId")
 
 	switch r.Method {
@@ -41,6 +43,9 @@ func (h *Handler) handleObject(w http.ResponseWriter, r *http.Request, state *re
 		return h.headObject(w, r, state, target, bucket, key)
 	case http.MethodPut:
 		if uploadID != "" {
+			if r.Header.Get("x-amz-copy-source") != "" {
+				return h.uploadPartCopy(w, r, state, target, bucket, key, uploadID, q)
+			}
 			return h.uploadPart(w, r, state, target, bucket, key, uploadID, q)
 		}
 		if r.Header.Get("x-amz-copy-source") != "" {
@@ -63,6 +68,29 @@ func (h *Handler) handleObject(w http.ResponseWriter, r *http.Request, state *re
 	default:
 		return contracts.NotImplemented("method is not supported on an object")
 	}
+}
+
+// objectSubresources lists, per method, the query keys that ask for an object
+// feature luxi does not implement. Rejecting them explicitly keeps a request
+// such as DELETE /bucket/key?tagging from silently deleting the object.
+var objectSubresources = map[string][]string{
+	http.MethodGet:    {"acl", "tagging", "retention", "legal-hold", "torrent", "attributes", "select", "partNumber"},
+	http.MethodHead:   {"partNumber"},
+	http.MethodPut:    {"acl", "tagging", "retention", "legal-hold"},
+	http.MethodPost:   {"restore", "select"},
+	http.MethodDelete: {"tagging"},
+}
+
+func rejectUnsupportedObjectSubresource(method string, q url.Values) *contracts.S3Error {
+	if q.Has("versionId") {
+		return contracts.NotImplemented("object versioning is not supported by luxi")
+	}
+	for _, name := range objectSubresources[method] {
+		if q.Has(name) {
+			return contracts.NotImplemented("the object subresource " + name + " is not supported by luxi")
+		}
+	}
+	return nil
 }
 
 func (h *Handler) getObject(w http.ResponseWriter, r *http.Request, state *requestState, target routing.Target, bucket, key string) *contracts.S3Error {
@@ -133,6 +161,10 @@ func (h *Handler) putObject(w http.ResponseWriter, r *http.Request, state *reque
 	opts := putOptionsFromHeaders(r.Header)
 	opts.ContentLength = requestContentLength(r)
 	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize, opts.ContentLength)
+	body, serr := validatedBody(r.Header, body)
+	if serr != nil {
+		return serr
+	}
 	info, err := target.Backend.PutObject(r.Context(), bucket, key, body, opts)
 	if err != nil {
 		return contracts.MapError(err)
@@ -162,25 +194,12 @@ func (h *Handler) copyObject(w http.ResponseWriter, r *http.Request, state *requ
 	default:
 		return contracts.InvalidArgument("x-amz-metadata-directive must be COPY or REPLACE")
 	}
-	opts.IfMatch = r.Header.Get("x-amz-copy-source-if-match")
-	opts.IfNoneMatch = r.Header.Get("x-amz-copy-source-if-none-match")
-	for _, item := range []struct {
-		name string
-		dst  **time.Time
-	}{
-		{"x-amz-copy-source-if-modified-since", &opts.IfModifiedSince},
-		{"x-amz-copy-source-if-unmodified-since", &opts.IfUnmodifiedSince},
-	} {
-		raw := r.Header.Get(item.name)
-		if raw == "" {
-			continue
-		}
-		t, err := http.ParseTime(raw)
-		if err != nil {
-			return contracts.InvalidArgument(item.name + " is not a valid HTTP date")
-		}
-		*item.dst = &t
+	conds, serr := parseCopySourceConditions(r.Header)
+	if serr != nil {
+		return serr
 	}
+	opts.IfMatch, opts.IfNoneMatch = conds.ifMatch, conds.ifNoneMatch
+	opts.IfModifiedSince, opts.IfUnmodifiedSince = conds.ifModifiedSince, conds.ifUnmodifiedSince
 	info, err := target.Backend.CopyObject(r.Context(), srcBucket, srcKey, bucket, key, opts)
 	if err != nil {
 		return contracts.MapError(err)

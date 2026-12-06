@@ -24,6 +24,12 @@ type bucketXML struct {
 	CreationDate string `xml:"CreationDate"`
 }
 
+type locationConstraintXML struct {
+	XMLName xml.Name `xml:"LocationConstraint"`
+	Xmlns   string   `xml:"xmlns,attr"`
+	Value   string   `xml:",chardata"`
+}
+
 type listObjectsXML struct {
 	XMLName               xml.Name    `xml:"ListBucketResult"`
 	Xmlns                 string      `xml:"xmlns,attr"`
@@ -58,6 +64,14 @@ type listObjectsV1XML struct {
 
 type copyObjectResultXML struct {
 	XMLName      xml.Name `xml:"CopyObjectResult"`
+	ETag         string   `xml:"ETag"`
+	LastModified string   `xml:"LastModified"`
+}
+
+// copyPartResultXML is the UploadPartCopy response. S3 returns CopyPartResult,
+// not CopyObjectResult.
+type copyPartResultXML struct {
+	XMLName      xml.Name `xml:"CopyPartResult"`
 	ETag         string   `xml:"ETag"`
 	LastModified string   `xml:"LastModified"`
 }
@@ -101,13 +115,16 @@ type completeMultipartXML struct {
 }
 
 type listPartsXML struct {
-	XMLName     xml.Name  `xml:"ListPartsResult"`
-	Xmlns       string    `xml:"xmlns,attr"`
-	Bucket      string    `xml:"Bucket"`
-	Key         string    `xml:"Key"`
-	UploadID    string    `xml:"UploadId"`
-	IsTruncated bool      `xml:"IsTruncated"`
-	Parts       []partXML `xml:"Part"`
+	XMLName              xml.Name  `xml:"ListPartsResult"`
+	Xmlns                string    `xml:"xmlns,attr"`
+	Bucket               string    `xml:"Bucket"`
+	Key                  string    `xml:"Key"`
+	UploadID             string    `xml:"UploadId"`
+	PartNumberMarker     int       `xml:"PartNumberMarker"`
+	NextPartNumberMarker int       `xml:"NextPartNumberMarker,omitempty"`
+	MaxParts             int       `xml:"MaxParts"`
+	IsTruncated          bool      `xml:"IsTruncated"`
+	Parts                []partXML `xml:"Part"`
 }
 
 type partXML struct {
@@ -118,10 +135,20 @@ type partXML struct {
 }
 
 type listUploadsXML struct {
-	XMLName xml.Name    `xml:"ListMultipartUploadsResult"`
-	Xmlns   string      `xml:"xmlns,attr"`
-	Bucket  string      `xml:"Bucket"`
-	Uploads []uploadXML `xml:"Upload"`
+	XMLName            xml.Name    `xml:"ListMultipartUploadsResult"`
+	Xmlns              string      `xml:"xmlns,attr"`
+	Bucket             string      `xml:"Bucket"`
+	Prefix             string      `xml:"Prefix"`
+	Delimiter          string      `xml:"Delimiter,omitempty"`
+	KeyMarker          string      `xml:"KeyMarker"`
+	UploadIDMarker     string      `xml:"UploadIdMarker"`
+	NextKeyMarker      string      `xml:"NextKeyMarker,omitempty"`
+	NextUploadIDMarker string      `xml:"NextUploadIdMarker,omitempty"`
+	MaxUploads         int         `xml:"MaxUploads"`
+	IsTruncated        bool        `xml:"IsTruncated"`
+	EncodingType       string      `xml:"EncodingType,omitempty"`
+	Uploads            []uploadXML `xml:"Upload"`
+	CommonPrefixes     []prefixXML `xml:"CommonPrefixes"`
 }
 
 type uploadXML struct {

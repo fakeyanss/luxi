@@ -76,10 +76,10 @@ func New(endpoint, username, password string) (*Backend, error) {
 		cap: contracts.Capability{
 			CreateBucket:  true,
 			DeleteBucket:  true,
-			Range:         false,
-			Conditional:   false,
-			Copy:          false,
-			DeleteMulti:   false,
+			Range:         true,
+			Conditional:   true,
+			Copy:          true,
+			DeleteMulti:   true,
 			Multipart:     false,
 			ListDelimiter: false,
 			PresignProxy:  false,
@@ -205,6 +205,12 @@ func mapStatus(op opKind, status int, resource string) *contracts.S3Error {
 		return contracts.NotImplemented("the requested operation is not supported by the WebDAV server")
 	case http.StatusNotImplemented:
 		return contracts.NotImplemented("the requested operation is not supported by the WebDAV server")
+	case http.StatusNotModified:
+		return contracts.NewS3Error("NotModified", "the resource has not been modified", http.StatusNotModified)
+	case http.StatusPreconditionFailed:
+		return contracts.PreconditionFailed("the request precondition failed")
+	case http.StatusRequestedRangeNotSatisfiable:
+		return contracts.InvalidRange("the requested range cannot be satisfied")
 	default:
 		return contracts.InternalError(internalMessage)
 	}
@@ -581,22 +587,47 @@ func (b *Backend) GetObject(ctx context.Context, bucket, key string, req contrac
 	if serr := validateKey(key); serr != nil {
 		return contracts.GetObjectResult{}, serr
 	}
-	if req.Range != nil || req.IfMatch != "" || req.IfNoneMatch != "" ||
-		req.IfModifiedSince != nil || req.IfUnmodifiedSince != nil {
-		return contracts.GetObjectResult{}, contracts.NotImplemented("the WebDAV backend does not support range or conditional requests")
-	}
 	request, serr := b.newRequest(ctx, "GET", b.resourceURL(bucket, key), nil)
 	if serr != nil {
 		return contracts.GetObjectResult{}, serr
+	}
+	// WebDAV rides on HTTP, so range and conditional requests are forwarded
+	// verbatim and let the upstream server apply RFC 7233 / RFC 7232.
+	if req.Range != nil {
+		request.Header.Set("Range", formatRange(req.Range))
+	}
+	if req.IfMatch != "" {
+		request.Header.Set("If-Match", req.IfMatch)
+	}
+	if req.IfNoneMatch != "" {
+		request.Header.Set("If-None-Match", req.IfNoneMatch)
+	}
+	if req.IfModifiedSince != nil {
+		request.Header.Set("If-Modified-Since", req.IfModifiedSince.UTC().Format(http.TimeFormat))
+	}
+	if req.IfUnmodifiedSince != nil {
+		request.Header.Set("If-Unmodified-Since", req.IfUnmodifiedSince.UTC().Format(http.TimeFormat))
 	}
 	resp, serr := b.do(request, opObject, key)
 	if serr != nil {
 		return contracts.GetObjectResult{}, serr
 	}
 	return contracts.GetObjectResult{
-		Info: infoFromHeaders(key, resp.Header),
-		Body: resp.Body,
+		Info:         infoFromHeaders(key, resp.Header),
+		Body:         resp.Body,
+		ContentRange: resp.Header.Get("Content-Range"),
 	}, nil
+}
+
+// formatRange renders a RangeSpec as a single-range HTTP header value.
+func formatRange(spec *contracts.RangeSpec) string {
+	if spec.Suffix {
+		return "bytes=-" + strconv.FormatInt(spec.End, 10)
+	}
+	if spec.End < 0 {
+		return "bytes=" + strconv.FormatInt(spec.Start, 10) + "-"
+	}
+	return "bytes=" + strconv.FormatInt(spec.Start, 10) + "-" + strconv.FormatInt(spec.End, 10)
 }
 
 // countingReader tracks the streamed body size without buffering it.
@@ -671,8 +702,51 @@ func (b *Backend) DeleteObject(ctx context.Context, bucket, key string) error {
 
 // --- Unsupported operations -----------------------------------------------
 
-func (b *Backend) CopyObject(_ context.Context, _, _, _, _ string, _ contracts.CopyObjectOptions) (contracts.ObjectInfo, error) {
-	return contracts.ObjectInfo{}, contracts.NotImplemented("the WebDAV backend does not support server-side copy")
+// CopyObject maps onto WebDAV's COPY method, which copies server side. An
+// overwrite is implied by S3 semantics; WebDAV requires Overwrite: T, which is
+// its default. Metadata replacement cannot be expressed, so it is rejected
+// instead of being silently ignored.
+func (b *Backend) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string, opts contracts.CopyObjectOptions) (contracts.ObjectInfo, error) {
+	if serr := validateBucket(srcBucket); serr != nil {
+		return contracts.ObjectInfo{}, serr
+	}
+	if serr := validateBucket(dstBucket); serr != nil {
+		return contracts.ObjectInfo{}, serr
+	}
+	if serr := validateKey(srcKey); serr != nil {
+		return contracts.ObjectInfo{}, serr
+	}
+	if serr := validateKey(dstKey); serr != nil {
+		return contracts.ObjectInfo{}, serr
+	}
+	if opts.ReplaceMetadata {
+		return contracts.ObjectInfo{}, contracts.NotImplemented("the WebDAV backend cannot replace metadata during a copy")
+	}
+	req, serr := b.newRequest(ctx, "COPY", b.resourceURL(srcBucket, srcKey), http.NoBody)
+	if serr != nil {
+		return contracts.ObjectInfo{}, serr
+	}
+	req.Header.Set("Destination", b.resourceURL(dstBucket, dstKey))
+	req.Header.Set("Overwrite", "T")
+	if opts.IfMatch != "" {
+		req.Header.Set("If-Match", opts.IfMatch)
+	}
+	if opts.IfUnmodifiedSince != nil {
+		req.Header.Set("If-Unmodified-Since", opts.IfUnmodifiedSince.UTC().Format(http.TimeFormat))
+	}
+	resp, serr := b.do(req, opObject, dstKey)
+	if serr != nil {
+		return contracts.ObjectInfo{}, serr
+	}
+	if err := resp.Body.Close(); err != nil {
+		return contracts.ObjectInfo{}, contracts.MapError(err)
+	}
+	// COPY returns no entity headers, so read the destination back.
+	info, err := b.HeadObject(ctx, dstBucket, dstKey)
+	if err != nil {
+		return contracts.ObjectInfo{}, err
+	}
+	return info, nil
 }
 
 func (b *Backend) CreateMultipartUpload(_ context.Context, _, _ string, _ contracts.PutObjectOptions) (contracts.MultipartUpload, error) {
