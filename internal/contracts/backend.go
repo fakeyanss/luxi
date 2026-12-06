@@ -21,6 +21,9 @@ type Capability struct {
 	Multipart     bool
 	ListDelimiter bool
 	PresignProxy  bool
+	// ConditionalWrite reports whether PutObject honours If-Match and
+	// If-None-Match: * atomically.
+	ConditionalWrite bool
 }
 
 // Bucket is a backend-visible bucket.
@@ -105,6 +108,10 @@ type PutObjectOptions struct {
 	UserMeta      map[string]string
 	StorageClass  string
 	ContentLength int64
+	// IfMatch / IfNoneMatch are conditional-write preconditions. IfNoneMatch
+	// only accepts "*", meaning "create only when the key does not exist".
+	IfMatch     string
+	IfNoneMatch string
 }
 
 // CopyObjectOptions carries the copy-source conditions and metadata

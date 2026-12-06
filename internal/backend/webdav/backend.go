@@ -74,15 +74,16 @@ func New(endpoint, username, password string) (*Backend, error) {
 		password: password,
 		client:   &http.Client{},
 		cap: contracts.Capability{
-			CreateBucket:  true,
-			DeleteBucket:  true,
-			Range:         true,
-			Conditional:   true,
-			Copy:          true,
-			DeleteMulti:   true,
-			Multipart:     false,
-			ListDelimiter: false,
-			PresignProxy:  false,
+			CreateBucket:     true,
+			DeleteBucket:     true,
+			Range:            true,
+			Conditional:      true,
+			Copy:             true,
+			DeleteMulti:      true,
+			Multipart:        false,
+			ListDelimiter:    false,
+			PresignProxy:     false,
+			ConditionalWrite: true,
 		},
 	}, nil
 }
@@ -662,6 +663,12 @@ func (b *Backend) PutObject(ctx context.Context, bucket, key string, body io.Rea
 	}
 	if opts.ContentMD5 != "" {
 		request.Header.Set("Content-MD5", opts.ContentMD5)
+	}
+	if opts.IfNoneMatch != "" {
+		request.Header.Set("If-None-Match", opts.IfNoneMatch)
+	}
+	if opts.IfMatch != "" {
+		request.Header.Set("If-Match", opts.IfMatch)
 	}
 	resp, serr := b.do(request, opObject, key)
 	if serr != nil {

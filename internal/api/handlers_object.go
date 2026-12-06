@@ -160,6 +160,14 @@ func (h *Handler) headObject(w http.ResponseWriter, r *http.Request, state *requ
 func (h *Handler) putObject(w http.ResponseWriter, r *http.Request, state *requestState, target routing.Target, bucket, key string) *contracts.S3Error {
 	opts := putOptionsFromHeaders(r.Header)
 	opts.ContentLength = requestContentLength(r)
+	opts.IfMatch = r.Header.Get("If-Match")
+	opts.IfNoneMatch = r.Header.Get("If-None-Match")
+	if (opts.IfMatch != "" || opts.IfNoneMatch != "") && !target.Backend.Capability().ConditionalWrite {
+		return contracts.NotImplemented("conditional writes are not supported by this backend")
+	}
+	if opts.IfNoneMatch != "" && opts.IfNoneMatch != "*" {
+		return contracts.InvalidArgument("If-None-Match on PutObject only accepts *")
+	}
 	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize, opts.ContentLength)
 	body, serr := validatedBody(r.Header, body)
 	if serr != nil {

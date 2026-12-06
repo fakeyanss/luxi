@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
@@ -63,7 +64,7 @@ func (b *Backend) GetObject(_ context.Context, bucket, key string, req contracts
 	return result, nil
 }
 
-func (b *Backend) PutObject(_ context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
+func (b *Backend) PutObject(ctx context.Context, bucket, key string, body io.Reader, opts contracts.PutObjectOptions) (contracts.ObjectInfo, error) {
 	rel, hashed, err := b.mapKey(bucket, key)
 	if err != nil {
 		return contracts.ObjectInfo{}, err
@@ -95,7 +96,26 @@ func (b *Backend) PutObject(_ context.Context, bucket, key string, body io.Reade
 	if err := tmp.Close(); err != nil {
 		return contracts.ObjectInfo{}, contracts.MapError(err)
 	}
-	if err := os.Rename(tmpName, full); err != nil {
+	if opts.IfMatch != "" || opts.IfNoneMatch != "" {
+		if serr := b.checkWritePrecondition(ctx, bucket, key, opts); serr != nil {
+			return contracts.ObjectInfo{}, serr
+		}
+	}
+	if opts.IfNoneMatch == "*" {
+		// link(2) is the atomic create-if-absent primitive: it fails with
+		// EEXIST instead of overwriting a concurrent writer's object.
+		if err := os.Link(tmpName, full); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return contracts.ObjectInfo{}, contracts.PreconditionFailed("the object already exists")
+			}
+			if !linkUnsupported(err) {
+				return contracts.ObjectInfo{}, contracts.MapError(err)
+			}
+			if err := os.Rename(tmpName, full); err != nil {
+				return contracts.ObjectInfo{}, contracts.MapError(err)
+			}
+		}
+	} else if err := os.Rename(tmpName, full); err != nil {
 		return contracts.ObjectInfo{}, contracts.MapError(err)
 	}
 
@@ -350,4 +370,31 @@ func metaToInfo(key string, meta *Meta, size int64, mod time.Time) contracts.Obj
 		Dir:          meta.Dir,
 		Hashed:       meta.Hashed,
 	}
+}
+
+// checkWritePrecondition evaluates If-Match / If-None-Match against the
+// current object. It runs just before the atomic commit to keep the race
+// window with concurrent writers as small as the filesystem allows.
+func (b *Backend) checkWritePrecondition(ctx context.Context, bucket, key string, opts contracts.PutObjectOptions) *contracts.S3Error {
+	info, err := b.HeadObject(ctx, bucket, key)
+	exists := err == nil
+	if opts.IfNoneMatch == "*" && exists {
+		return contracts.PreconditionFailed("the object already exists")
+	}
+	if opts.IfMatch != "" {
+		if !exists || normalizeETag(info.ETag) != normalizeETag(opts.IfMatch) {
+			return contracts.PreconditionFailed("If-Match condition failed")
+		}
+	}
+	return nil
+}
+
+func normalizeETag(etag string) string {
+	return strings.Trim(strings.TrimSpace(etag), "\"")
+}
+
+// linkUnsupported reports whether the filesystem refused link(2) for reasons
+// other than "target exists", in which case rename is used instead.
+func linkUnsupported(err error) bool {
+	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOSYS)
 }

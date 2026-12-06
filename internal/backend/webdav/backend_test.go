@@ -361,15 +361,16 @@ func TestCapability(t *testing.T) {
 		t.Fatalf("New() error: %v", err)
 	}
 	want := contracts.Capability{
-		CreateBucket:  true,
-		DeleteBucket:  true,
-		Range:         true,
-		Conditional:   true,
-		Copy:          true,
-		DeleteMulti:   true,
-		Multipart:     false,
-		ListDelimiter: false,
-		PresignProxy:  false,
+		CreateBucket:     true,
+		DeleteBucket:     true,
+		Range:            true,
+		Conditional:      true,
+		Copy:             true,
+		DeleteMulti:      true,
+		Multipart:        false,
+		ListDelimiter:    false,
+		PresignProxy:     false,
+		ConditionalWrite: true,
 	}
 	if got := b.Capability(); got != want {
 		t.Fatalf("Capability() = %+v, want %+v", got, want)
