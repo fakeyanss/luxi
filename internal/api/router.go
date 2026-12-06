@@ -126,6 +126,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// POST Object authenticates with a signed policy inside the form, so it
+	// has to be routed before header SigV4 verification.
+	if isPostObjectForm(r) {
+		h.servePostObject(rec, r, state)
+		return
+	}
+
 	authResult, serr := h.current().Auth.Verify(r)
 	if serr != nil {
 		writeError(rec, r, serr)
