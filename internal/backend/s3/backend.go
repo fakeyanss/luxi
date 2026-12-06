@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -33,6 +34,14 @@ const (
 type Backend struct {
 	client *awss3.Client
 	cap    contracts.Capability
+
+	// Raw signing material for subresource passthrough, which bypasses the
+	// typed SDK so the payload stays opaque.
+	endpoint   string
+	region     string
+	accessKey  string
+	secretKey  string
+	httpClient *http.Client
 }
 
 // New builds an S3 client with the backend's own static credentials. No
@@ -65,7 +74,12 @@ func New(cfg config.S3Backend) (*Backend, error) {
 	})
 
 	return &Backend{
-		client: client,
+		client:     client,
+		endpoint:   strings.TrimRight(endpoint, "/"),
+		region:     region,
+		accessKey:  cfg.AccessKey,
+		secretKey:  cfg.SecretKey,
+		httpClient: &http.Client{Timeout: 30 * time.Second},
 		cap: contracts.Capability{
 			CreateBucket:  true,
 			DeleteBucket:  true,

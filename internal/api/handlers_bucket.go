@@ -50,6 +50,9 @@ func (h *Handler) handleBucket(w http.ResponseWriter, r *http.Request, state *re
 	if r.Method == http.MethodGet && q.Has("location") {
 		return h.getBucketLocation(w, state)
 	}
+	if handled, serr := h.bucketSubresource(w, r, state, bucket); handled {
+		return serr
+	}
 	if serr := rejectUnsupportedBucketSubresource(r.Method, q); serr != nil {
 		return serr
 	}
@@ -352,4 +355,68 @@ func checkBucketAccess(bucket string, state *requestState) *contracts.S3Error {
 		return contracts.AccessDenied("access to the requested bucket is denied")
 	}
 	return nil
+}
+
+// bucketSubresource passes policy / lifecycle / tagging / ACL through to
+// backends that implement the optional interface. The payload is opaque: luxi
+// neither parses nor rewrites it, so provider-specific dialects survive.
+func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) (bool, *contracts.S3Error) {
+	q := r.URL.Query()
+	if !q.Has("policy") && !q.Has("lifecycle") && !q.Has("tagging") && !q.Has("acl") {
+		return false, nil
+	}
+	sub, ok := h.subresourceBackend(bucket, state, r.Method)
+	if !ok {
+		return false, nil
+	}
+	name := ""
+	for _, candidate := range []string{"policy", "lifecycle", "tagging", "acl"} {
+		if q.Has(candidate) && sub.SupportsBucketSubresource(candidate) {
+			name = candidate
+			break
+		}
+	}
+	if name == "" {
+		return false, nil
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		result, err := sub.GetBucketSubresource(r.Context(), bucket, name)
+		if err != nil {
+			return true, contracts.MapError(err)
+		}
+		if result.ContentType != "" {
+			w.Header().Set("Content-Type", result.ContentType)
+		}
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(result.Body)
+		}
+		return true, nil
+	case http.MethodPut:
+		body := limitBody(r.Body, h.current().Config.Server.MaxBodySize, requestContentLength(r))
+		if err := sub.PutBucketSubresource(r.Context(), bucket, name, body, requestContentLength(r), r.Header.Get("Content-Type")); err != nil {
+			return true, contracts.MapError(err)
+		}
+		w.WriteHeader(http.StatusOK)
+		return true, nil
+	case http.MethodDelete:
+		if err := sub.DeleteBucketSubresource(r.Context(), bucket, name); err != nil {
+			return true, contracts.MapError(err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return true, nil
+	default:
+		return true, contracts.NotImplemented("method is not supported on a bucket subresource")
+	}
+}
+
+func (h *Handler) subresourceBackend(bucket string, state *requestState, method string) (contracts.BucketSubresourceBackend, bool) {
+	write := method == http.MethodPut || method == http.MethodDelete
+	target, serr := h.resolve(bucket, state, write)
+	if serr != nil {
+		return nil, false
+	}
+	sub, ok := target.Backend.(contracts.BucketSubresourceBackend)
+	return sub, ok
 }
