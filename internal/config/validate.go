@@ -4,12 +4,44 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/contracts"
 	"github.com/rs/zerolog/log"
 )
+
+var dnsLabelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+// normalizeVirtualHostDomains validates the virtual-host allowlist and stores
+// the normalized form (lowercase, no trailing dot) back into the config. An
+// empty allowlist leaves path-style addressing as the only accepted form.
+func normalizeVirtualHostDomains(domains []string) ([]string, error) {
+	out := make([]string, 0, len(domains))
+	seen := make(map[string]bool, len(domains))
+	for _, raw := range domains {
+		domain := strings.ToLower(strings.TrimSpace(raw))
+		domain = strings.TrimSuffix(domain, ".")
+		if domain == "" {
+			return nil, errors.New("server.virtual_host_domains contains an empty domain")
+		}
+		if len(domain) > 253 {
+			return nil, fmt.Errorf("server.virtual_host_domains domain %q is too long", raw)
+		}
+		for _, label := range strings.Split(domain, ".") {
+			if !dnsLabelRE.MatchString(label) {
+				return nil, fmt.Errorf("server.virtual_host_domains domain %q is not a valid DNS name", raw)
+			}
+		}
+		if seen[domain] {
+			return nil, fmt.Errorf("duplicate server.virtual_host_domains domain %q", domain)
+		}
+		seen[domain] = true
+		out = append(out, domain)
+	}
+	return out, nil
+}
 
 // validateProviderSpec enforces per-type credential requirements at startup.
 func validateProviderSpec(name string, p ProviderSpec) error {
@@ -63,6 +95,11 @@ func (c *Config) Validate() error {
 	if c.Server.MaxBodySize <= 0 {
 		c.Server.MaxBodySize = defaultMaxBody
 	}
+	domains, err := normalizeVirtualHostDomains(c.Server.VirtualHostDomains)
+	if err != nil {
+		return err
+	}
+	c.Server.VirtualHostDomains = domains
 	if c.Server.SkipAuth {
 		log.Warn().Msg("server.skip_auth is enabled: signature verification is disabled")
 	}

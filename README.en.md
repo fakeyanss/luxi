@@ -21,9 +21,10 @@ Core boundary: **luxi holds no metadata. With luxi stopped, backend data stays i
 
 **S3 protocol gateway**
 
+- Addressing: path-style plus virtual-host-style gated by the `server.virtual_host_domains` allowlist (wildcard DNS and TLS certificates are prepared outside luxi)
 - Bucket operations: CreateBucket, HeadBucket, DeleteBucket, ListBuckets
 - Object operations: PutObject, GetObject, HeadObject, DeleteObject, DeleteObjects, CopyObject
-- Listing: ListObjects V1 (marker paging), ListObjects V2 (continuation-token paging), delimiter / common prefixes
+- Listing: ListObjects V1 (marker paging), ListObjects V2 (continuation-token paging), single-character delimiter / common prefixes
 - Transfer: single-range GET, conditional headers (`If-Match` / `If-None-Match`), streaming `aws-chunked` uploads
 - Multipart: CreateMultipartUpload, UploadPart, CompleteMultipartUpload, AbortMultipartUpload, ListParts, ListMultipartUploads
 - Presigned URL: query SigV4 verification with expiry and parameter-tamper detection
@@ -86,6 +87,9 @@ In production, override the secrets in a config file and use environment-variabl
 ```yaml
 server:
   skip_auth: false
+  # For virtual-host-style, list the domains served by this gateway.
+  # DNS and certificates are managed outside luxi.
+  # virtual_host_domains: ["s3.example.com"]
 
 identities:
   - access_key: "${LUXI_ACCESS_KEY}"
@@ -190,14 +194,14 @@ CI is configured in `.github/workflows/ci.yml`: pushes to `main` and pull reques
 
 `make e2e` starts a real process with a temporary `skip_auth: true` config and uses curl to check healthz, metrics, bucket creation, V1/V2 listing, Put/Get/Range, CopyObject, multipart, deletion of objects and buckets. `make e2e-nfs` runs the same checks against the NFS backend (no real NFS server in the test environment, so `verify_mount: false` and a temporary directory stands in for the mount).
 
-`test/e2e/s3_compat_test.go` is the HTTP-layer end-to-end test (covered by `make test`): it drives a real luxi handler with the official AWS SDK for Go v2 `s3.Client` through full SigV4, covering the bucket/object lifecycle, user metadata, Range, conditional headers, V1/V2 listing, CopyObject, DeleteObjects, the full multipart lifecycle, and presigned PUT/GET. It no longer depends on Python, boto3 or a virtualenv. Unit tests additionally use AWS SDK-signed requests to verify URI encoding, query sorting, signature-tamper rejection and `aws-chunked` verification.
+`test/e2e/s3_compat_test.go` is the HTTP-layer end-to-end test (covered by `make test`): it drives a real luxi handler with the official AWS SDK for Go v2 `s3.Client` through full SigV4, covering the bucket/object lifecycle, user metadata, Range, conditional headers, V1/V2 listing, CopyObject, DeleteObjects, the full multipart lifecycle, and presigned PUT/GET. A separate case exercises SDK virtual-host addressing and SigV4 through a local transport rewrite, so no wildcard DNS is needed. It no longer depends on Python, boto3 or a virtualenv. Unit tests additionally use AWS SDK-signed requests to verify URI encoding, query sorting, signature-tamper rejection and `aws-chunked` verification.
 
 `internal/providers/native_protocol_test.go` and `native_protocol_head_test.go` use `httptest` to assert wire formats for each native provider: OSS (`OSS4-HMAC-SHA256`), COS (`q-sign-algorithm`), TOS (`TOS4-HMAC-SHA256`), BOS (`bce-auth-v1`), Azure (`SharedKey`), GCS JSON API paths and MinIO (`AWS4-HMAC-SHA256`), and confirm that no `x-amz-*` headers are sent (except MinIO, whose native object protocol is S3). The `native` layer also has in-memory driver tests covering multipart emulation, CopyObject conditions and hidden staging keys.
 
 ### Known limitations
 
-- Only path-style requests are supported; virtual host-style is not implemented.
-- Single-byte delimiters and single-range GETs only; multi-range requests return `InvalidArgument`.
+- Virtual-host-style requires a `server.virtual_host_domains` allowlist; wildcard DNS and TLS certificates are the deployment's responsibility, not luxi's.
+- Delimiter is limited to one character per the S3 spec; multi-range GETs return `InvalidArgument` (S3 has no multi-range GetObject API, and a gateway would have to read the backend multiple times).
 - The local backend refuses to follow symlinks escaping the bucket root and skips all symlinks when listing.
 - The dynamic zone belongs to one backend; static mounts take precedence, and creating a same-named bucket returns `BucketAlreadyExists`.
 - `.luxi_meta` is a deletable metadata mirror; after deletion data remains readable and ETags are recomputed from size on demand.

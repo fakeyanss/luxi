@@ -292,3 +292,117 @@ func TestS3ClientCompatibility(t *testing.T) {
 		t.Fatalf("DeleteBucket: %v", err)
 	}
 }
+
+// hostRewriteTransport dials the local test server while leaving the signed
+// Host header intact, so AWS SDK virtual-host addressing can be exercised
+// without wildcard DNS.
+type hostRewriteTransport struct {
+	base   http.RoundTripper
+	target string
+}
+
+func (t hostRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	uri := *req.URL
+	uri.Scheme = "http"
+	uri.Host = t.target
+	clone.URL = &uri
+	if req.Host != "" {
+		clone.Host = req.Host
+	} else {
+		clone.Host = req.URL.Host
+	}
+	return t.base.RoundTrip(clone)
+}
+
+func TestVirtualHostStyleAddressing(t *testing.T) {
+	cfg := config.Default()
+	cfg.Server.SkipAuth = false
+	cfg.Server.MetricsEnabled = false
+	cfg.Server.VirtualHostDomains = []string{"s3.example.test"}
+	cfg.Identities = []config.IdentityConfig{{
+		AccessKey: testAccessKey, SecretKey: testSecretKey, AllowedBuckets: []string{"*"},
+	}}
+	cfg.Dynamic.AllowDeleteBucket = true
+	backend, err := local.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := routing.New(nil, &routing.Dynamic{
+		Backend: backend, BackendName: "local", AllowDeleteBucket: true,
+	})
+	handler := api.NewHandler(api.Dependencies{
+		Config:    cfg,
+		Resolver:  resolver,
+		Auth:      auth.NewVerifier(cfg, testRegion),
+		AccessLog: observability.NewAccessLogger(zerolog.Nop()),
+		Metrics:   observability.NewMetrics(),
+		Version:   "compat",
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	newClient := func(endpoint string, pathStyle bool) *s3.Client {
+		return s3.NewFromConfig(aws.Config{
+			Region:      testRegion,
+			Credentials: credentials.NewStaticCredentialsProvider(testAccessKey, testSecretKey, ""),
+		}, func(o *s3.Options) {
+			o.BaseEndpoint = aws.String(endpoint)
+			o.UsePathStyle = pathStyle
+			o.HTTPClient = &http.Client{Transport: hostRewriteTransport{
+				base:   http.DefaultTransport,
+				target: strings.TrimPrefix(srv.URL, "http://"),
+			}}
+		})
+	}
+	client := newClient("http://s3.example.test", false)
+
+	ctx := context.Background()
+	bucket := "virtual-bucket"
+	if _, err := client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)}); err != nil {
+		t.Fatalf("CreateBucket via virtual host: %v", err)
+	}
+	if _, err := client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(bucket), Key: aws.String("dir/hello.txt"), Body: strings.NewReader("virtual-body"),
+	}); err != nil {
+		t.Fatalf("PutObject via virtual host: %v", err)
+	}
+	got, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String("dir/hello.txt")})
+	if err != nil {
+		t.Fatalf("GetObject via virtual host: %v", err)
+	}
+	body, _ := io.ReadAll(got.Body)
+	_ = got.Body.Close()
+	if string(body) != "virtual-body" {
+		t.Fatalf("virtual host body = %q", body)
+	}
+
+	// The service domain still addresses buckets in the path, so ListBuckets
+	// remains reachable without a bucket subdomain.
+	listed, err := newClient("http://s3.example.test", true).ListBuckets(ctx, &s3.ListBucketsInput{})
+	if err != nil {
+		t.Fatalf("ListBuckets on service domain: %v", err)
+	}
+	found := false
+	for _, b := range listed.Buckets {
+		if aws.ToString(b.Name) == bucket {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("ListBuckets on service domain did not include %q", bucket)
+	}
+
+	// An unlisted domain must not be interpreted as a bucket subdomain.
+	fallback, err := newClient("http://unlisted.example.test", true).GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket), Key: aws.String("dir/hello.txt"),
+	})
+	if err != nil {
+		t.Fatalf("path-style fallback: %v", err)
+	}
+	fallbackBody, _ := io.ReadAll(fallback.Body)
+	_ = fallback.Body.Close()
+	if string(fallbackBody) != "virtual-body" {
+		t.Fatalf("path-style fallback body = %q", fallbackBody)
+	}
+}

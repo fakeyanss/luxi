@@ -279,3 +279,26 @@ func TestSupportedProviderTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateVirtualHostDomains(t *testing.T) {
+	t.Run("normalizes", func(t *testing.T) {
+		cfg := Default()
+		cfg.Server.VirtualHostDomains = []string{"S3.Example.COM."}
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Server.VirtualHostDomains; len(got) != 1 || got[0] != "s3.example.com" {
+			t.Fatalf("normalized domains = %v", got)
+		}
+	})
+
+	for _, domain := range []string{"", "http://s3.example.com", "s3.example.com:9000", "bad_domain.example.com", "s3.example.com/path"} {
+		t.Run("rejects "+domain, func(t *testing.T) {
+			cfg := Default()
+			cfg.Server.VirtualHostDomains = []string{domain}
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("expected %q to fail validation", domain)
+			}
+		})
+	}
+}

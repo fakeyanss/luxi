@@ -4,6 +4,10 @@ server:
   write_timeout: "30s"
   max_body_size: 5368709120
   skip_auth: true
+  # Virtual-host-style addressing. Requests to <bucket>.<domain> resolve the
+  # bucket from the Host header; DNS wildcard and TLS certificate are the
+  # deployment's responsibility. Empty means path-style only.
+  # virtual_host_domains: ["s3.example.com"]
   metrics_enabled: true
   pprof_enabled: false
 
