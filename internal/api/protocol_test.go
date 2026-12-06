@@ -405,3 +405,79 @@ func TestPutObjectConditionalWrites(t *testing.T) {
 		t.Fatalf("failed if-match created an object: %d", status)
 	}
 }
+
+func ssecHeaders(key []byte) map[string]string {
+	sum := md5.Sum(key)
+	return map[string]string{
+		"x-amz-server-side-encryption-customer-algorithm": "AES256",
+		"x-amz-server-side-encryption-customer-key":       base64.StdEncoding.EncodeToString(key),
+		"x-amz-server-side-encryption-customer-key-MD5":   base64.StdEncoding.EncodeToString(sum[:]),
+	}
+}
+
+func TestSSECRoundTrip(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	mustCreateBucket(t, srv.URL, "sse-bucket")
+
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	headers := ssecHeaders(key)
+	payload := "hello sse-c payload"
+
+	status, body, putHeaders := request(t, client, http.MethodPut, srv.URL+"/sse-bucket/secret.txt", payload, headers)
+	if status != http.StatusOK {
+		t.Fatalf("SSE-C PUT = %d %s", status, body)
+	}
+	if putHeaders.Get("x-amz-server-side-encryption-customer-algorithm") != "AES256" {
+		t.Fatalf("SSE-C PUT response headers = %v", putHeaders)
+	}
+
+	status, got, getHeaders := request(t, client, http.MethodGet, srv.URL+"/sse-bucket/secret.txt", "", headers)
+	if status != http.StatusOK || got != payload {
+		t.Fatalf("SSE-C GET = %d %q", status, got)
+	}
+	if getHeaders.Get("x-amz-server-side-encryption-customer-key-MD5") == "" {
+		t.Fatal("SSE-C GET missing key MD5 echo")
+	}
+	for name := range getHeaders {
+		if strings.HasPrefix(strings.ToLower(name), "x-amz-meta-luxi-sse-c") {
+			t.Fatalf("internal SSE-C metadata leaked: %s", name)
+		}
+	}
+
+	status, headBody, headHeaders := request(t, client, http.MethodHead, srv.URL+"/sse-bucket/secret.txt", "", headers)
+	if status != http.StatusOK || headHeaders.Get("Content-Length") != strconv.Itoa(len(payload)) {
+		t.Fatalf("SSE-C HEAD = %d %q %v", status, headBody, headHeaders)
+	}
+
+	status, got, _ = request(t, client, http.MethodGet, srv.URL+"/sse-bucket/secret.txt", "", map[string]string{"Range": "bytes=6-10"})
+	if status != http.StatusBadRequest {
+		t.Fatalf("range GET without key = %d %q", status, got)
+	}
+	rangeHeaders := ssecHeaders(key)
+	rangeHeaders["Range"] = "bytes=6-10"
+	status, got, _ = request(t, client, http.MethodGet, srv.URL+"/sse-bucket/secret.txt", "", rangeHeaders)
+	if status != http.StatusPartialContent || got != payload[6:11] {
+		t.Fatalf("SSE-C ranged GET = %d %q, want %q", status, got, payload[6:11])
+	}
+
+	otherKey := make([]byte, 32)
+	status, got, _ = request(t, client, http.MethodGet, srv.URL+"/sse-bucket/secret.txt", "", ssecHeaders(otherKey))
+	if status != http.StatusBadRequest {
+		t.Fatalf("GET with the wrong key = %d %q", status, got)
+	}
+	status, got, _ = request(t, client, http.MethodGet, srv.URL+"/sse-bucket/secret.txt", "", nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("GET without key = %d %q", status, got)
+	}
+
+	// Multipart cannot express per-part encryption safely yet.
+	status, got, _ = request(t, client, http.MethodPost, srv.URL+"/sse-bucket/multi.txt?uploads", "", headers)
+	if status != http.StatusNotImplemented {
+		t.Fatalf("multipart with SSE-C = %d %q", status, got)
+	}
+}

@@ -27,6 +27,7 @@ Core boundary: **luxi holds no metadata. With luxi stopped, backend data stays i
 - Listing: ListObjects V1 (marker paging), ListObjects V2 (continuation-token paging), single-character delimiter / common prefixes, `encoding-type=url`, `max-keys=0`
 - Transfer: single-range GET, conditional headers (`If-Match` / `If-None-Match`), streaming `aws-chunked` uploads in all three payload modes, including trailer signatures and trailing checksums (CRC32 / CRC32C / CRC64NVME / SHA1 / SHA256)
 - Conditional writes: PutObject honours `If-None-Match: *` (create only if absent) and `If-Match` (overwrite only on ETag match); implemented atomically for local / NFS / WebDAV and `501` elsewhere
+- SSE-C: AES-256-CTR encryption and decryption inside the gateway; keys are never persisted, only the IV and key MD5 are stored as metadata. PUT / GET / HEAD / Range are supported; a missing or mismatched key returns `400`
 - Integrity: `Content-MD5` and `x-amz-checksum-*` are verified while the body streams; a mismatch returns `BadDigest` before any object is committed
 - Multipart: CreateMultipartUpload, UploadPart, UploadPartCopy, CompleteMultipartUpload, AbortMultipartUpload, ListParts (`part-number-marker` / `max-parts`), ListMultipartUploads (`prefix` / `delimiter` / `key-marker` / `upload-id-marker` / `max-uploads`)
 - Presigned URL: query SigV4 verification with expiry and parameter-tamper detection
@@ -209,6 +210,7 @@ CI is configured in `.github/workflows/ci.yml`: pushes to `main` and pull reques
 - The dynamic zone belongs to one backend; static mounts take precedence, and creating a same-named bucket returns `BucketAlreadyExists`.
 - `.luxi_meta` is a deletable metadata mirror; after deletion data remains readable and ETags are recomputed from size on demand.
 - The generic S3 backend must be configured under `backends.s3` with endpoint / region / access_key / secret_key; client credentials are never forwarded upstream. For non-`io.Seeker` inputs, PutObject / UploadPart report size 0 while Head / Get / List report accurate sizes.
+- SSE-C objects cannot use multipart, CopyObject or POST Object (`501`); SSE-S3 / SSE-KMS are not supported (`501`). Encryption uses CTR mode: confidentiality only, with integrity left to TLS and request checksums.
 - Conditional writes are implemented for local / NFS / WebDAV only; the generic S3 backend and native providers do not forward `If-None-Match` yet and return `501`.
 - The WebDAV backend supports Range, conditional headers, CopyObject (COPY method) and DeleteObjects; multipart and delimiter listing are not supported and report `501` through the capability bits. `x-amz-metadata-directive: REPLACE` cannot be expressed over WebDAV and returns `501`.
 - Bucket and object subresources that luxi does not implement (`?acl`, `?tagging`, `?versioning`, `?policy`, `?versions`, ...) are rejected with `501` before reaching a backend instead of being treated as a plain read or write. `?location` answers with an empty `LocationConstraint`, matching us-east-1.

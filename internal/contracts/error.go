@@ -68,6 +68,10 @@ func InvalidBucketName(bucket string) *S3Error {
 	return NewS3Error("InvalidBucketName", "The specified bucket is not valid: "+bucket, http.StatusBadRequest)
 }
 
+func InvalidRequest(message string) *S3Error {
+	return NewS3Error("InvalidRequest", message, http.StatusBadRequest)
+}
+
 func InvalidArgument(message string) *S3Error {
 	return NewS3Error("InvalidArgument", message, http.StatusBadRequest)
 }
