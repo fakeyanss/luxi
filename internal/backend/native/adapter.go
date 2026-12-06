@@ -26,21 +26,20 @@ type primitives interface {
 	DeleteObject(ctx context.Context, bucket, key string) error
 }
 
-// subresourceDriver is the optional capability behind
-// contracts.BucketSubresourceBackend: a driver that can move a bucket
-// configuration document without decoding it.
-type subresourceDriver interface {
-	SupportsBucketSubresource(name string) bool
-	GetBucketSubresource(ctx context.Context, bucket, name string) (contracts.BucketSubresourceResult, error)
-	PutBucketSubresource(ctx context.Context, bucket, name string, body io.Reader, contentLength int64, contentType string) error
-	DeleteBucketSubresource(ctx context.Context, bucket, name string) error
+// lifecycleDriver is the optional capability behind
+// contracts.BucketLifecycleBackend: a driver that can store bucket lifecycle
+// rules in its provider's own control plane.
+type lifecycleDriver interface {
+	GetBucketLifecycle(ctx context.Context, bucket string) (contracts.BucketLifecycle, error)
+	PutBucketLifecycle(ctx context.Context, bucket string, body io.Reader) error
+	DeleteBucketLifecycle(ctx context.Context, bucket string) error
 }
 
 // adapter implements contracts.StorageBackend on top of primitives.
 type adapter struct {
-	p   primitives
-	cap contracts.Capability
-	sub subresourceDriver // nil when the driver cannot forward bucket config
+	p    primitives
+	cap  contracts.Capability
+	life lifecycleDriver // nil when the driver cannot store bucket lifecycle rules
 }
 
 // Adapt wraps an SDK wrapper into the full contracts.StorageBackend.
@@ -56,8 +55,8 @@ func Adapt(p primitives) contracts.StorageBackend {
 	cap.DeleteMulti = true
 	cap.Multipart = true
 	cap.PresignProxy = false
-	sub, _ := p.(subresourceDriver)
-	return &adapter{p: p, cap: cap, sub: sub}
+	life, _ := p.(lifecycleDriver)
+	return &adapter{p: p, cap: cap, life: life}
 }
 
 func (b *adapter) Capability() contracts.Capability { return b.cap }
@@ -125,31 +124,27 @@ func (b *adapter) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, 
 
 var _ contracts.StorageBackend = (*adapter)(nil)
 
-// The subresource methods satisfy contracts.BucketSubresourceBackend for every
-// native backend: drivers that cannot forward a document simply answer false
-// here, and the API layer turns that into 501.
+// The lifecycle methods satisfy contracts.BucketLifecycleBackend for every
+// native backend: drivers without lifecycle support answer 501 here, so the API
+// layer only has to look at whether the interface is implemented.
 
-func (b *adapter) SupportsBucketSubresource(name string) bool {
-	return b.sub != nil && b.sub.SupportsBucketSubresource(name)
+func (b *adapter) GetBucketLifecycle(ctx context.Context, bucket string) (contracts.BucketLifecycle, error) {
+	if b.life == nil {
+		return contracts.BucketLifecycle{}, contracts.NotImplemented("the bucket lifecycle is not supported by this backend")
+	}
+	return b.life.GetBucketLifecycle(ctx, bucket)
 }
 
-func (b *adapter) GetBucketSubresource(ctx context.Context, bucket, name string) (contracts.BucketSubresourceResult, error) {
-	if b.sub == nil {
-		return contracts.BucketSubresourceResult{}, contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
+func (b *adapter) PutBucketLifecycle(ctx context.Context, bucket string, body io.Reader) error {
+	if b.life == nil {
+		return contracts.NotImplemented("the bucket lifecycle is not supported by this backend")
 	}
-	return b.sub.GetBucketSubresource(ctx, bucket, name)
+	return b.life.PutBucketLifecycle(ctx, bucket, body)
 }
 
-func (b *adapter) PutBucketSubresource(ctx context.Context, bucket, name string, body io.Reader, contentLength int64, contentType string) error {
-	if b.sub == nil {
-		return contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
+func (b *adapter) DeleteBucketLifecycle(ctx context.Context, bucket string) error {
+	if b.life == nil {
+		return contracts.NotImplemented("the bucket lifecycle is not supported by this backend")
 	}
-	return b.sub.PutBucketSubresource(ctx, bucket, name, body, contentLength, contentType)
-}
-
-func (b *adapter) DeleteBucketSubresource(ctx context.Context, bucket, name string) error {
-	if b.sub == nil {
-		return contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
-	}
-	return b.sub.DeleteBucketSubresource(ctx, bucket, name)
+	return b.life.DeleteBucketLifecycle(ctx, bucket)
 }

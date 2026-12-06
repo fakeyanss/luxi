@@ -52,7 +52,7 @@ func TestLifecycleConversion(t *testing.T) {
 	var forwarded string
 	backend := newTestBackend(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("lifecycle") == false {
-			t.Errorf("upstream request misses the lifecycle subresource: %s", r.URL.RawQuery)
+			t.Errorf("upstream request misses the lifecycle query: %s", r.URL.RawQuery)
 		}
 		switch r.Method {
 		case http.MethodGet:
@@ -64,13 +64,13 @@ func TestLifecycleConversion(t *testing.T) {
 		}
 	})
 
-	sub, ok := backend.(contracts.BucketSubresourceBackend)
+	sub, ok := backend.(contracts.BucketLifecycleBackend)
 	if !ok {
-		t.Fatal("tos backend does not expose bucket subresources")
+		t.Fatal("tos backend does not expose the bucket lifecycle")
 	}
 	ctx := context.Background()
 
-	result, err := sub.GetBucketSubresource(ctx, "test-bucket", "lifecycle")
+	result, err := sub.GetBucketLifecycle(ctx, "test-bucket")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestLifecycleConversion(t *testing.T) {
 		t.Fatalf("lifecycle days were not rendered as S3 XML: %s", result.Body)
 	}
 
-	if err := sub.PutBucketSubresource(ctx, "test-bucket", "lifecycle", strings.NewReader(s3LifecycleXML), int64(len(s3LifecycleXML)), "application/xml"); err != nil {
+	if err := sub.PutBucketLifecycle(ctx, "test-bucket", strings.NewReader(s3LifecycleXML)); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
@@ -97,11 +97,11 @@ func TestLifecycleUnsupportedRuleIsRejected(t *testing.T) {
 	backend := newTestBackend(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Error("an unsupported rule must not reach the upstream service")
 	})
-	sub := backend.(contracts.BucketSubresourceBackend)
+	sub := backend.(contracts.BucketLifecycleBackend)
 	doc := `<LifecycleConfiguration><Rule><ID>small</ID><Status>Enabled</Status>
   <Filter><ObjectSizeGreaterThan>1024</ObjectSizeGreaterThan></Filter>
   <Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>`
-	err := sub.PutBucketSubresource(context.Background(), "test-bucket", "lifecycle", strings.NewReader(doc), int64(len(doc)), "application/xml")
+	err := sub.PutBucketLifecycle(context.Background(), "test-bucket", strings.NewReader(doc))
 	var s3err *contracts.S3Error
 	if !errors.As(err, &s3err) || s3err.Status != http.StatusNotImplemented {
 		t.Fatalf("want 501 unsupported, got %v", err)

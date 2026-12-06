@@ -48,29 +48,23 @@ func TestLifecyclePassthrough(t *testing.T) {
 		}
 	})
 
-	sub, ok := backend.(contracts.BucketSubresourceBackend)
+	sub, ok := backend.(contracts.BucketLifecycleBackend)
 	if !ok {
-		t.Fatal("oss backend does not expose bucket subresources")
-	}
-	if !sub.SupportsBucketSubresource("lifecycle") {
-		t.Fatal("lifecycle must be supported")
-	}
-	if sub.SupportsBucketSubresource("policy") {
-		t.Fatal("bucket policy must not be forwarded")
+		t.Fatal("oss backend does not expose the bucket lifecycle")
 	}
 
 	ctx := context.Background()
-	result, err := sub.GetBucketSubresource(ctx, "test-bucket", "lifecycle")
+	result, err := sub.GetBucketLifecycle(ctx, "test-bucket")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(result.Body) != "<LifecycleConfiguration/>" {
 		t.Fatalf("lifecycle body = %q", result.Body)
 	}
-	if err := sub.PutBucketSubresource(ctx, "test-bucket", "lifecycle", strings.NewReader("<LifecycleConfiguration/>"), 24, "application/xml"); err != nil {
+	if err := sub.PutBucketLifecycle(ctx, "test-bucket", strings.NewReader("<LifecycleConfiguration/>")); err != nil {
 		t.Fatal(err)
 	}
-	if err := sub.DeleteBucketSubresource(ctx, "test-bucket", "lifecycle"); err != nil {
+	if err := sub.DeleteBucketLifecycle(ctx, "test-bucket"); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 3 || !strings.HasPrefix(seen[0], "GET /test-bucket") || !strings.HasSuffix(seen[0], "?lifecycle") {
@@ -84,8 +78,8 @@ func TestLifecycleMissingBucketIsNotAConfigError(t *testing.T) {
 		w.Header().Set("Content-Type", "application/xml")
 		io.WriteString(w, `<Error><Code>NoSuchBucket</Code></Error>`)
 	})
-	sub := backend.(contracts.BucketSubresourceBackend)
-	_, err := sub.GetBucketSubresource(context.Background(), "gone", "lifecycle")
+	sub := backend.(contracts.BucketLifecycleBackend)
+	_, err := sub.GetBucketLifecycle(context.Background(), "gone")
 	serr, ok := err.(*contracts.S3Error)
 	if !ok || serr.Code != "NoSuchBucket" {
 		t.Fatalf("missing bucket error = %v", err)

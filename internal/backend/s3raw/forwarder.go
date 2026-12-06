@@ -24,13 +24,15 @@ import (
 )
 
 const (
-	// lifecycle is the only document forwarded today. ACL and bucket policy are
-	// authorization and would form a second permission model next to luxi's
+	// lifecycle is the only bucket document luxi forwards. ACL and bucket policy
+	// are authorization and would form a second permission model next to luxi's
 	// identity whitelist; tagging is consumed by upstream billing and lifecycle
 	// rules, so forwarding it would mix two taxonomies.
 	lifecycle = "lifecycle"
 
 	maxDocumentSize = 5 << 20
+
+	documentType = "application/xml"
 )
 
 // Forwarder talks to one S3-compatible endpoint with one fixed credential pair.
@@ -42,33 +44,22 @@ type Forwarder struct {
 	HTTP      *http.Client // nil means http.DefaultClient
 }
 
-// SupportsBucketSubresource reports whether this forwarder can serve the named
-// subresource. It is the contracts.BucketSubresourceBackend method, so a driver
-// that embeds Forwarder satisfies the interface directly.
-func (f *Forwarder) SupportsBucketSubresource(name string) bool { return name == lifecycle }
-
-// GetBucketSubresource returns the lifecycle document verbatim.
-func (f *Forwarder) GetBucketSubresource(ctx context.Context, bucket, name string) (contracts.BucketSubresourceResult, error) {
-	if !f.SupportsBucketSubresource(name) {
-		return contracts.BucketSubresourceResult{}, contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
-	}
+// GetBucketLifecycle returns the lifecycle document verbatim.
+func (f *Forwarder) GetBucketLifecycle(ctx context.Context, bucket string) (contracts.BucketLifecycle, error) {
 	resp, err := f.do(ctx, http.MethodGet, bucket, nil, "")
 	if err != nil {
-		return contracts.BucketSubresourceResult{}, err
+		return contracts.BucketLifecycle{}, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDocumentSize))
 	if err != nil {
-		return contracts.BucketSubresourceResult{}, contracts.InternalError("unable to read the upstream lifecycle document")
+		return contracts.BucketLifecycle{}, contracts.InternalError("unable to read the upstream lifecycle document")
 	}
-	return contracts.BucketSubresourceResult{Body: body, ContentType: resp.Header.Get("Content-Type")}, nil
+	return contracts.BucketLifecycle{Body: body, ContentType: resp.Header.Get("Content-Type")}, nil
 }
 
-// PutBucketSubresource stores the lifecycle document without parsing it.
-func (f *Forwarder) PutBucketSubresource(ctx context.Context, bucket, name string, body io.Reader, _ int64, contentType string) error {
-	if !f.SupportsBucketSubresource(name) {
-		return contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
-	}
+// PutBucketLifecycle stores the lifecycle document without parsing it.
+func (f *Forwarder) PutBucketLifecycle(ctx context.Context, bucket string, body io.Reader) error {
 	data, err := io.ReadAll(io.LimitReader(body, maxDocumentSize+1))
 	if err != nil {
 		return contracts.InvalidRequest("unable to read the request body")
@@ -76,7 +67,7 @@ func (f *Forwarder) PutBucketSubresource(ctx context.Context, bucket, name strin
 	if len(data) > maxDocumentSize {
 		return contracts.InvalidRequest("the lifecycle document is too large")
 	}
-	resp, err := f.do(ctx, http.MethodPut, bucket, data, contentType)
+	resp, err := f.do(ctx, http.MethodPut, bucket, data, documentType)
 	if err != nil {
 		return err
 	}
@@ -84,11 +75,8 @@ func (f *Forwarder) PutBucketSubresource(ctx context.Context, bucket, name strin
 	return nil
 }
 
-// DeleteBucketSubresource removes the lifecycle document.
-func (f *Forwarder) DeleteBucketSubresource(ctx context.Context, bucket, name string) error {
-	if !f.SupportsBucketSubresource(name) {
-		return contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
-	}
+// DeleteBucketLifecycle removes the lifecycle document.
+func (f *Forwarder) DeleteBucketLifecycle(ctx context.Context, bucket string) error {
 	resp, err := f.do(ctx, http.MethodDelete, bucket, nil, "")
 	if err != nil {
 		return err

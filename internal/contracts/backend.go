@@ -154,22 +154,21 @@ type ListPartsResult struct {
 	IsTruncated bool
 }
 
-// BucketSubresourceResult is the raw representation of a bucket
-// configuration subresource, passed through untouched.
-type BucketSubresourceResult struct {
+// BucketLifecycle is the lifecycle document a backend returned for a bucket.
+type BucketLifecycle struct {
 	Body        []byte
 	ContentType string
 }
 
-// BucketSubresourceBackend is the optional interface for backends that can
-// forward bucket configuration subresources through to their own control plane
-// (currently only lifecycle). Backends that do not implement it keep returning
-// 501 for those requests.
-type BucketSubresourceBackend interface {
-	SupportsBucketSubresource(name string) bool
-	GetBucketSubresource(ctx context.Context, bucket, name string) (BucketSubresourceResult, error)
-	PutBucketSubresource(ctx context.Context, bucket, name string, body io.Reader, contentLength int64, contentType string) error
-	DeleteBucketSubresource(ctx context.Context, bucket, name string) error
+// BucketLifecycleBackend is the optional interface for backends that store
+// bucket lifecycle rules in their own control plane. Implementing it is the
+// capability: a backend without it answers 501. Lifecycle is the only bucket
+// document luxi forwards (acl, policy and tagging are refused on purpose), so
+// the interface names it directly instead of taking a subresource argument.
+type BucketLifecycleBackend interface {
+	GetBucketLifecycle(ctx context.Context, bucket string) (BucketLifecycle, error)
+	PutBucketLifecycle(ctx context.Context, bucket string, body io.Reader) error
+	DeleteBucketLifecycle(ctx context.Context, bucket string) error
 }
 
 // StorageBackend is the interface every backend implements.

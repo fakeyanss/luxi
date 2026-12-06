@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func newSubresourceBackend(t *testing.T, handler http.HandlerFunc) (*Backend, *httptest.Server) {
+func newLifecycleBackend(t *testing.T, handler http.HandlerFunc) (*Backend, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
@@ -22,9 +22,9 @@ func newSubresourceBackend(t *testing.T, handler http.HandlerFunc) (*Backend, *h
 	}, srv
 }
 
-func TestBucketSubresourcePassthrough(t *testing.T) {
+func TestLifecyclePassthrough(t *testing.T) {
 	var seen []string
-	b, _ := newSubresourceBackend(t, func(w http.ResponseWriter, r *http.Request) {
+	b, _ := newLifecycleBackend(t, func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSuffix(r.URL.RawQuery, "=")
 		seen = append(seen, r.Method+" "+query)
 		if !strings.Contains(r.Header.Get("Authorization"), "Credential=ak/") {
@@ -48,17 +48,17 @@ func TestBucketSubresourcePassthrough(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	result, err := b.GetBucketSubresource(ctx, "b1", "lifecycle")
+	result, err := b.GetBucketLifecycle(ctx, "b1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(result.Body) != "<LifecycleConfiguration/>" || result.ContentType != "application/xml" {
 		t.Fatalf("lifecycle passthrough = %q %q", result.Body, result.ContentType)
 	}
-	if err := b.PutBucketSubresource(ctx, "b1", "lifecycle", strings.NewReader("<LifecycleConfiguration/>"), 24, "application/xml"); err != nil {
+	if err := b.PutBucketLifecycle(ctx, "b1", strings.NewReader("<LifecycleConfiguration/>")); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.DeleteBucketSubresource(ctx, "b1", "lifecycle"); err != nil {
+	if err := b.DeleteBucketLifecycle(ctx, "b1"); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 3 {
@@ -66,8 +66,8 @@ func TestBucketSubresourcePassthrough(t *testing.T) {
 	}
 }
 
-func TestBucketSubresourceNotFoundMapping(t *testing.T) {
-	b, _ := newSubresourceBackend(t, func(w http.ResponseWriter, r *http.Request) {
+func TestLifecycleNotFoundMapping(t *testing.T) {
+	b, _ := newLifecycleBackend(t, func(w http.ResponseWriter, r *http.Request) {
 		// The bucket exists but has no configuration.
 		if r.Method == http.MethodHead && r.URL.RawQuery == "" {
 			w.WriteHeader(http.StatusOK)
@@ -75,21 +75,16 @@ func TestBucketSubresourceNotFoundMapping(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNotFound)
 	})
-	_, err := b.GetBucketSubresource(context.Background(), "b1", "lifecycle")
+	_, err := b.GetBucketLifecycle(context.Background(), "b1")
 	if err == nil || !strings.Contains(err.Error(), "NoSuchLifecycleConfiguration") {
 		t.Fatalf("missing lifecycle error = %v", err)
 	}
 
-	missing, _ := newSubresourceBackend(t, func(w http.ResponseWriter, r *http.Request) {
+	missing, _ := newLifecycleBackend(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	})
-	_, err = missing.GetBucketSubresource(context.Background(), "gone", "lifecycle")
+	_, err = missing.GetBucketLifecycle(context.Background(), "gone")
 	if err == nil || !strings.Contains(err.Error(), "NoSuchBucket") {
 		t.Fatalf("missing bucket error = %v", err)
-	}
-	for _, name := range []string{"policy", "policyStatus", "versioning", "tagging", "acl"} {
-		if b.SupportsBucketSubresource(name) {
-			t.Fatalf("%s must not be forwarded", name)
-		}
 	}
 }

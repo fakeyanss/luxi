@@ -48,29 +48,26 @@ func TestLifecyclePassthrough(t *testing.T) {
 		}
 	})
 
-	sub, ok := backend.(contracts.BucketSubresourceBackend)
+	sub, ok := backend.(contracts.BucketLifecycleBackend)
 	if !ok {
-		t.Fatal("cos backend does not expose bucket subresources")
+		t.Fatal("cos backend does not expose the bucket lifecycle")
 	}
 	ctx := context.Background()
 
-	result, err := sub.GetBucketSubresource(ctx, "test-bucket", "lifecycle")
+	result, err := sub.GetBucketLifecycle(ctx, "test-bucket")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(result.Body) != "<LifecycleConfiguration/>" {
 		t.Fatalf("lifecycle body = %q", result.Body)
 	}
-	if err := sub.PutBucketSubresource(ctx, "test-bucket", "lifecycle", strings.NewReader("<LifecycleConfiguration/>"), 25, "application/xml"); err != nil {
+	if err := sub.PutBucketLifecycle(ctx, "test-bucket", strings.NewReader("<LifecycleConfiguration/>")); err != nil {
 		t.Fatal(err)
 	}
-	if err := sub.DeleteBucketSubresource(ctx, "test-bucket", "lifecycle"); err != nil {
+	if err := sub.DeleteBucketLifecycle(ctx, "test-bucket"); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 3 || seen[0] != "GET /test-bucket?lifecycle=" {
 		t.Fatalf("upstream calls = %v", seen)
-	}
-	if sub.SupportsBucketSubresource("policy") {
-		t.Fatal("bucket policy must not be forwarded")
 	}
 }
