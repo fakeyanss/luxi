@@ -84,6 +84,11 @@ func (h *Handler) postObject(w http.ResponseWriter, r *http.Request, state *requ
 		return contracts.InvalidArgument("POST Object form is missing the file field")
 	}
 
+	for name := range fields {
+		if strings.HasPrefix(name, "x-amz-server-side-encryption") {
+			return contracts.NotImplemented("SSE form fields are not supported; use SSE-C headers with PUT")
+		}
+	}
 	policy, serr := h.current().Auth.VerifyPost(fields, bucket, filename)
 	if serr != nil {
 		return serr

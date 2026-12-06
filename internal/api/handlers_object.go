@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/cipher"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/url"
@@ -115,11 +117,27 @@ func (h *Handler) getObject(w http.ResponseWriter, r *http.Request, state *reque
 		}
 		req.Range = spec
 	}
+	ssec, serr := parseSSECKey(r.Header, "")
+	if serr != nil {
+		return serr
+	}
 	result, err := target.Backend.GetObject(r.Context(), bucket, key, req)
 	if err != nil {
 		return contracts.MapError(err)
 	}
 	defer result.Body.Close()
+	// The response carries the object metadata, so encryption is detected
+	// without a second backend round-trip.
+	ssecIV, ssecBlock, serr := requireSSEC(result.Info, ssec)
+	if serr != nil {
+		return serr
+	}
+	if ssecBlock != nil {
+		offset := rangeStart(result.ContentRange)
+		result.Body = decryptBody(result.Body, ssecBlock, ssecIV, offset)
+		result.Info.UserMeta = stripInternalMeta(result.Info.UserMeta)
+		setSSECResponseHeaders(w, ssec)
+	}
 
 	status := http.StatusOK
 	length := result.Info.Size
@@ -140,9 +158,20 @@ func (h *Handler) getObject(w http.ResponseWriter, r *http.Request, state *reque
 }
 
 func (h *Handler) headObject(w http.ResponseWriter, r *http.Request, state *requestState, target routing.Target, bucket, key string) *contracts.S3Error {
+	ssec, serr := parseSSECKey(r.Header, "")
+	if serr != nil {
+		return serr
+	}
 	info, err := target.Backend.HeadObject(r.Context(), bucket, key)
 	if err != nil {
 		return contracts.MapError(err)
+	}
+	if _, _, serr := requireSSEC(info, ssec); serr != nil {
+		return serr
+	}
+	info.UserMeta = stripInternalMeta(info.UserMeta)
+	if ssec != nil {
+		setSSECResponseHeaders(w, ssec)
 	}
 	conds, serr := parseConditions(r)
 	if serr != nil {
@@ -168,10 +197,33 @@ func (h *Handler) putObject(w http.ResponseWriter, r *http.Request, state *reque
 	if opts.IfNoneMatch != "" && opts.IfNoneMatch != "*" {
 		return contracts.InvalidArgument("If-None-Match on PutObject only accepts *")
 	}
-	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize, opts.ContentLength)
-	body, serr := validatedBody(r.Header, body)
+	if r.Header.Get("x-amz-server-side-encryption") != "" {
+		return contracts.NotImplemented("SSE-S3 and SSE-KMS are not supported; use SSE-C")
+	}
+	ssec, serr := parseSSECKey(r.Header, "")
 	if serr != nil {
 		return serr
+	}
+	opts.UserMeta = stripInternalMeta(opts.UserMeta)
+	body := limitBody(r.Body, h.current().Config.Server.MaxBodySize, opts.ContentLength)
+	body, serr = validatedBody(r.Header, body)
+	if serr != nil {
+		return serr
+	}
+	if ssec != nil {
+		block, serr := sseBlock(ssec.key)
+		if serr != nil {
+			return serr
+		}
+		iv, serr := randomIV()
+		if serr != nil {
+			return serr
+		}
+		opts.UserMeta[sseMetaAlgorithm] = sseAlgorithmAES256
+		opts.UserMeta[sseMetaIV] = base64.StdEncoding.EncodeToString(iv)
+		opts.UserMeta[sseMetaKeyMD5] = ssec.keyMD5
+		body = io.NopCloser(&encryptReader{inner: body, s: cipher.NewCTR(block, iv)})
+		setSSECResponseHeaders(w, ssec)
 	}
 	info, err := target.Backend.PutObject(r.Context(), bucket, key, body, opts)
 	if err != nil {
@@ -184,6 +236,10 @@ func (h *Handler) putObject(w http.ResponseWriter, r *http.Request, state *reque
 }
 
 func (h *Handler) copyObject(w http.ResponseWriter, r *http.Request, state *requestState, target routing.Target, bucket, key string) *contracts.S3Error {
+	if r.Header.Get("x-amz-server-side-encryption-customer-algorithm") != "" ||
+		r.Header.Get("x-amz-copy-source-server-side-encryption-customer-algorithm") != "" {
+		return contracts.NotImplemented("CopyObject for SSE-C objects is not supported")
+	}
 	if !target.Backend.Capability().Copy {
 		return contracts.NotImplemented("CopyObject is not supported by this backend")
 	}

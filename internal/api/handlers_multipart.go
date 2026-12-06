@@ -12,6 +12,9 @@ import (
 )
 
 func (h *Handler) createMultipart(w http.ResponseWriter, r *http.Request, state *requestState, target routing.Target, bucket, key string) *contracts.S3Error {
+	if r.Header.Get("x-amz-server-side-encryption-customer-algorithm") != "" {
+		return contracts.NotImplemented("multipart uploads with SSE-C are not supported")
+	}
 	if !target.Backend.Capability().Multipart {
 		return contracts.NotImplemented("multipart uploads are not supported by this backend")
 	}

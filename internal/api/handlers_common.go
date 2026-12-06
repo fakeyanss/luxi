@@ -156,6 +156,9 @@ func writeObjectHeaders(w http.ResponseWriter, info contracts.ObjectInfo, status
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("x-amz-storage-class", info.StorageClass)
 	for k, v := range info.UserMeta {
+		if strings.HasPrefix(strings.ToLower(k), "luxi-sse-c-") {
+			continue
+		}
 		w.Header().Set(http.CanonicalHeaderKey("x-amz-meta-"+k), v)
 	}
 	_ = status
