@@ -4,15 +4,15 @@ import (
 	"context"
 	"io"
 
-	"github.com/fakeyanss/luxi/internal/backend/s3raw"
+	"github.com/fakeyanss/luxi/internal/backend/sigv4http"
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
 
-// The lifecycle document is forwarded byte-for-byte by s3raw; this file only
+// The lifecycle document is forwarded byte-for-byte by sigv4http; this file only
 // adapts the backend's connection settings onto it.
 
-func (b *Backend) forwarder() *s3raw.Forwarder {
-	return &s3raw.Forwarder{
+func (b *Backend) forwarder() *sigv4http.Forwarder {
+	return &sigv4http.Forwarder{
 		Endpoint:  b.endpoint,
 		Region:    b.region,
 		AccessKey: b.accessKey,
