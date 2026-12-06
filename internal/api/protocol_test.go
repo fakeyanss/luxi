@@ -96,6 +96,10 @@ func TestBucketSubresourcesAreRejected(t *testing.T) {
 	if status, body, _ := request(t, client, http.MethodGet, srv.URL+"/sub-bucket?acl", "", nil); status != http.StatusNotImplemented {
 		t.Fatalf("GET ?acl = %d %s", status, body)
 	}
+	// Bucket policy is not forwarded either: it would read as authorization.
+	if status, body, _ := request(t, client, http.MethodGet, srv.URL+"/sub-bucket?policy", "", nil); status != http.StatusNotImplemented {
+		t.Fatalf("GET ?policy = %d %s", status, body)
+	}
 	// The bucket is untouched.
 	if status, _, _ := request(t, client, http.MethodHead, srv.URL+"/sub-bucket", "", nil); status != http.StatusOK {
 		t.Fatalf("HeadBucket after rejected deletes = %d", status)

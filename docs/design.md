@@ -536,4 +536,4 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 - **条件写**落在后端：`Capability.ConditionalWrite` + `PutObjectOptions.IfMatch/IfNoneMatch`。local / NFS 用 `link(2)` 做 create-if-absent，`EEXIST` 即 `412`，不依赖"先查后写"；WebDAV 透传两个头。其余后端返回 `501` 而不是忽略前提条件。
 - **SSE-C** 在 `api` 层做 AES-256-CTR 透明加解密，后端只看到密文。客户密钥不落库，元数据仅保留 IV 与 key MD5（`luxi-sse-c-*` 保留前缀，响应剥离且不允许客户端通过 `x-amz-meta-` 伪造）。Range 读按密文偏移定位 keystream。multipart、CopyObject、POST Object 的 SSE-C 组合返回 `501`。
 - **限流**是单进程令牌桶：`server.rate_limit` 的 global / per-bucket / per-backend 三档必须同时允许。luxi 无状态，多实例各限各的份额，不引外部存储。
-- **子资源透传**通过可选接口 `contracts.BucketSubresourceBackend` 表达，当前只覆盖 `?policy` 与 `?lifecycle`。`?acl` 与 `?tagging` 明确不透传：前者与 identities 白名单形成两套权限模型，后者会被上游的计费与生命周期规则消费，静默转发都会造成"看起来成功、语义已偏"的错误。generic S3 后端用 v4 签名直接发原始 HTTP，而不是调 SDK 强类型方法，因为载荷对网关应当是不透明的，各家序列化差异不该在网关里被重新解释。
+- **子资源透传**通过可选接口 `contracts.BucketSubresourceBackend` 表达，当前只覆盖 `?lifecycle`。放行它的唯一理由是它在后端纯后台执行，不与请求主体发生关系。`?acl`、`?policy` 与 `?tagging` 明确不透传：前两者是资源侧授权，会与 identities 白名单形成两套权限模型；后者会被上游的计费与生命周期规则消费。静默转发都会造成"看起来成功、语义已偏"的错误。generic S3 后端用 v4 签名直接发原始 HTTP，而不是调 SDK 强类型方法，因为载荷对网关应当是不透明的，各家序列化差异不该在网关里被重新解释。
