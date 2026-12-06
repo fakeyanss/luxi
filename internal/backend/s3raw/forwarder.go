@@ -42,11 +42,16 @@ type Forwarder struct {
 	HTTP      *http.Client // nil means http.DefaultClient
 }
 
-// Supports reports whether this forwarder can serve the named subresource.
-func (f *Forwarder) Supports(name string) bool { return name == lifecycle }
+// SupportsBucketSubresource reports whether this forwarder can serve the named
+// subresource. It is the contracts.BucketSubresourceBackend method, so a driver
+// that embeds Forwarder satisfies the interface directly.
+func (f *Forwarder) SupportsBucketSubresource(name string) bool { return name == lifecycle }
 
-// Get returns the lifecycle document verbatim.
-func (f *Forwarder) Get(ctx context.Context, bucket string) (contracts.BucketSubresourceResult, error) {
+// GetBucketSubresource returns the lifecycle document verbatim.
+func (f *Forwarder) GetBucketSubresource(ctx context.Context, bucket, name string) (contracts.BucketSubresourceResult, error) {
+	if !f.SupportsBucketSubresource(name) {
+		return contracts.BucketSubresourceResult{}, contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
+	}
 	resp, err := f.do(ctx, http.MethodGet, bucket, nil, "")
 	if err != nil {
 		return contracts.BucketSubresourceResult{}, err
@@ -59,12 +64,19 @@ func (f *Forwarder) Get(ctx context.Context, bucket string) (contracts.BucketSub
 	return contracts.BucketSubresourceResult{Body: body, ContentType: resp.Header.Get("Content-Type")}, nil
 }
 
-// Put stores the lifecycle document without parsing it.
-func (f *Forwarder) Put(ctx context.Context, bucket string, body []byte, contentType string) error {
-	if len(body) > maxDocumentSize {
+// PutBucketSubresource stores the lifecycle document without parsing it.
+func (f *Forwarder) PutBucketSubresource(ctx context.Context, bucket, name string, body io.Reader, _ int64, contentType string) error {
+	if !f.SupportsBucketSubresource(name) {
+		return contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
+	}
+	data, err := io.ReadAll(io.LimitReader(body, maxDocumentSize+1))
+	if err != nil {
+		return contracts.InvalidRequest("unable to read the request body")
+	}
+	if len(data) > maxDocumentSize {
 		return contracts.InvalidRequest("the lifecycle document is too large")
 	}
-	resp, err := f.do(ctx, http.MethodPut, bucket, body, contentType)
+	resp, err := f.do(ctx, http.MethodPut, bucket, data, contentType)
 	if err != nil {
 		return err
 	}
@@ -72,8 +84,11 @@ func (f *Forwarder) Put(ctx context.Context, bucket string, body []byte, content
 	return nil
 }
 
-// Delete removes the lifecycle document.
-func (f *Forwarder) Delete(ctx context.Context, bucket string) error {
+// DeleteBucketSubresource removes the lifecycle document.
+func (f *Forwarder) DeleteBucketSubresource(ctx context.Context, bucket, name string) error {
+	if !f.SupportsBucketSubresource(name) {
+		return contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
+	}
 	resp, err := f.do(ctx, http.MethodDelete, bucket, nil, "")
 	if err != nil {
 		return err
