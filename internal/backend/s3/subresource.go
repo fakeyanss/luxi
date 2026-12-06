@@ -75,6 +75,21 @@ func (b *Backend) doSubresource(ctx context.Context, method, bucket, name string
 	if !b.SupportsBucketSubresource(name) {
 		return nil, contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
 	}
+	resp, err := b.doSigned(ctx, method, bucket, name, body, length, contentType, payloadHash)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	return nil, b.mapSubresourceStatus(ctx, resp.StatusCode, name, bucket)
+}
+
+// doSigned sends one signed request to the upstream and returns the raw
+// response, including non-2xx ones, so callers can interpret the status.
+func (b *Backend) doSigned(ctx context.Context, method, bucket, query string, body io.Reader, length int64, contentType, payloadHash string) (*http.Response, error) {
 	target := b.endpoint + "/" + bucket
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
@@ -82,7 +97,7 @@ func (b *Backend) doSubresource(ctx context.Context, method, bucket, name string
 	}
 	// The signer canonicalizes the query to "lifecycle=" on the wire; S3 accepts
 	// both forms, so the empty value is kept as-is.
-	req.URL.RawQuery = name
+	req.URL.RawQuery = query
 	if length > 0 {
 		req.ContentLength = length
 	}
@@ -100,18 +115,44 @@ func (b *Backend) doSubresource(ctx context.Context, method, bucket, name string
 	if err != nil {
 		return nil, contracts.InternalError("upstream subresource request failed")
 	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return resp, nil
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	return nil, mapSubresourceStatus(resp.StatusCode, name, bucket)
+	return resp, nil
 }
 
-func mapSubresourceStatus(status int, name, bucket string) *contracts.S3Error {
+// bucketExists answers one question with a signed HEAD: is the bucket there?
+// It goes through doSigned rather than the SDK client so it shares the exact
+// endpoint, escaping and credential handling of the request that failed.
+func (b *Backend) bucketExists(ctx context.Context, bucket string) (bool, *contracts.S3Error) {
+	resp, err := b.doSigned(ctx, http.MethodHead, bucket, "", nil, 0, "", emptyPayloadHash)
+	if err != nil {
+		if serr, ok := err.(*contracts.S3Error); ok {
+			return false, serr
+		}
+		return false, contracts.InternalError("unable to check the upstream bucket")
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return false, nil
+	case http.StatusOK:
+		return true, nil
+	default:
+		return false, contracts.NewS3Error("InternalError", "the upstream service rejected the bucket check", resp.StatusCode)
+	}
+}
+
+func (b *Backend) mapSubresourceStatus(ctx context.Context, status int, name, bucket string) *contracts.S3Error {
 	switch status {
 	case http.StatusNotFound:
 		if name == forwardedSubresource {
+			// 404 is ambiguous here: either the bucket is gone or it simply has no
+			// configuration. Only this rare path pays for a HEAD to tell them apart.
+			exists, serr := b.bucketExists(ctx, bucket)
+			if serr != nil {
+				return serr
+			}
+			if !exists {
+				return contracts.NoSuchBucket(bucket)
+			}
 			return contracts.NewS3Error("NoSuchLifecycleConfiguration", "the bucket lifecycle configuration does not exist", status)
 		}
 		return contracts.NoSuchBucket(bucket)

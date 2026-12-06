@@ -365,8 +365,20 @@ func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, stat
 	if !r.URL.Query().Has("lifecycle") {
 		return false, nil
 	}
-	sub, ok := h.subresourceBackend(bucket, state, r.Method)
+	write := r.Method == http.MethodPut || r.Method == http.MethodDelete
+	target, serr := h.resolve(bucket, state, write)
+	if serr != nil {
+		// A denied identity is reported as such; without this the request would
+		// fall through to the 501 guard and hide the real cause.
+		return true, serr
+	}
+	sub, ok := target.Backend.(contracts.BucketSubresourceBackend)
 	if !ok || !sub.SupportsBucketSubresource("lifecycle") {
+		// The backend cannot serve the subresource at all. Existence is still
+		// probed first so a typo reads as 404 instead of 501.
+		if err := target.Backend.HeadBucket(r.Context(), bucket); err != nil {
+			return true, contracts.MapError(err)
+		}
 		return false, nil
 	}
 	name := "lifecycle"
@@ -402,12 +414,12 @@ func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, stat
 	}
 }
 
-func (h *Handler) subresourceBackend(bucket string, state *requestState, method string) (contracts.BucketSubresourceBackend, bool) {
+func (h *Handler) subresourceBackend(bucket string, state *requestState, method string) (contracts.BucketSubresourceBackend, bool, *contracts.S3Error) {
 	write := method == http.MethodPut || method == http.MethodDelete
 	target, serr := h.resolve(bucket, state, write)
 	if serr != nil {
-		return nil, false
+		return nil, false, serr
 	}
 	sub, ok := target.Backend.(contracts.BucketSubresourceBackend)
-	return sub, ok
+	return sub, ok, nil
 }

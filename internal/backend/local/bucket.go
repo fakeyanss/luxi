@@ -50,8 +50,12 @@ func (b *Backend) CreateBucket(_ context.Context, bucket string) error {
 }
 
 func (b *Backend) HeadBucket(_ context.Context, bucket string) error {
-	_, serr := b.bucketPath(bucket, false)
-	return serr
+	// Returning serr directly would hand back a non-nil error interface holding a
+	// nil *S3Error, which every caller reads as a failure.
+	if _, serr := b.bucketPath(bucket, false); serr != nil {
+		return serr
+	}
+	return nil
 }
 
 func (b *Backend) DeleteBucket(_ context.Context, bucket string) error {

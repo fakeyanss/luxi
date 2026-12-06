@@ -100,6 +100,14 @@ func TestBucketSubresourcesAreRejected(t *testing.T) {
 	if status, body, _ := request(t, client, http.MethodGet, srv.URL+"/sub-bucket?policy", "", nil); status != http.StatusNotImplemented {
 		t.Fatalf("GET ?policy = %d %s", status, body)
 	}
+	// lifecycle is only forwarded by backends that can do it; local cannot.
+	if status, body, _ := request(t, client, http.MethodGet, srv.URL+"/sub-bucket?lifecycle", "", nil); status != http.StatusNotImplemented {
+		t.Fatalf("GET ?lifecycle on local = %d %s", status, body)
+	}
+	// A missing bucket keeps its own status instead of being masked as 501.
+	if status, body, _ := request(t, client, http.MethodGet, srv.URL+"/no-such-bucket?lifecycle", "", nil); status != http.StatusNotFound || !strings.Contains(body, "NoSuchBucket") {
+		t.Fatalf("GET ?lifecycle on missing bucket = %d %s", status, body)
+	}
 	// The bucket is untouched.
 	if status, _, _ := request(t, client, http.MethodHead, srv.URL+"/sub-bucket", "", nil); status != http.StatusOK {
 		t.Fatalf("HeadBucket after rejected deletes = %d", status)
