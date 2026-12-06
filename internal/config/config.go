@@ -37,16 +37,49 @@ type Config struct {
 
 // ServerConfig controls the HTTP listener and request limits.
 type ServerConfig struct {
-	Addr               string        `yaml:"addr"`
-	ReadTimeout        string        `yaml:"read_timeout"`
-	WriteTimeout       string        `yaml:"write_timeout"`
-	MaxBodySize        int64         `yaml:"max_body_size"`
-	SkipAuth           bool          `yaml:"skip_auth"`
-	VirtualHostDomains []string      `yaml:"virtual_host_domains,omitempty"`
-	MetricsEnabled     bool          `yaml:"metrics_enabled"`
-	PprofEnabled       bool          `yaml:"pprof_enabled"`
-	ReadTimeoutD       time.Duration `yaml:"-"`
-	WriteTimeoutD      time.Duration `yaml:"-"`
+	Addr               string          `yaml:"addr"`
+	ReadTimeout        string          `yaml:"read_timeout"`
+	WriteTimeout       string          `yaml:"write_timeout"`
+	MaxBodySize        int64           `yaml:"max_body_size"`
+	SkipAuth           bool            `yaml:"skip_auth"`
+	VirtualHostDomains []string        `yaml:"virtual_host_domains,omitempty"`
+	MetricsEnabled     bool            `yaml:"metrics_enabled"`
+	PprofEnabled       bool            `yaml:"pprof_enabled"`
+	RateLimit          RateLimitConfig `yaml:"rate_limit,omitempty"`
+	ReadTimeoutD       time.Duration   `yaml:"-"`
+	WriteTimeoutD      time.Duration   `yaml:"-"`
+}
+
+// RateLimitConfig configures single-node token buckets. luxi stays stateless:
+// limits are per process and deliberately do not coordinate across instances.
+type RateLimitConfig struct {
+	Global   RateRule            `yaml:"global,omitempty"`
+	Buckets  map[string]RateRule `yaml:"buckets,omitempty"`
+	Backends map[string]RateRule `yaml:"backends,omitempty"`
+}
+
+// RateRule is requests per second plus burst. A zero rate disables the rule.
+type RateRule struct {
+	RPS   float64 `yaml:"rps"`
+	Burst int     `yaml:"burst"`
+}
+
+// Enabled reports whether any rule is configured.
+func (r RateLimitConfig) Enabled() bool {
+	if r.Global.RPS > 0 {
+		return true
+	}
+	for _, rule := range r.Buckets {
+		if rule.RPS > 0 {
+			return true
+		}
+	}
+	for _, rule := range r.Backends {
+		if rule.RPS > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // LogConfig controls structured logging.

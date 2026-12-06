@@ -36,11 +36,12 @@ type Dependencies struct {
 // in-flight requests.
 type Handler struct {
 	depsPtr atomic.Pointer[Dependencies]
+	limits  *limiterStore
 }
 
 // NewHandler builds the root HTTP handler.
 func NewHandler(deps Dependencies) *Handler {
-	h := &Handler{}
+	h := &Handler{limits: newLimiterStore()}
 	h.depsPtr.Store(&deps)
 	return h
 }
@@ -123,6 +124,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case deps.Config.Server.PprofEnabled && strings.HasPrefix(r.URL.Path, "/debug/pprof/"):
 		servePprof(rec, r)
+		return
+	}
+
+	if serr := h.checkRateLimit(r); serr != nil {
+		rec.Header().Set("Retry-After", "1")
+		writeError(rec, r, serr)
 		return
 	}
 

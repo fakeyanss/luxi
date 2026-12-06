@@ -95,6 +95,9 @@ func (c *Config) Validate() error {
 	if c.Server.MaxBodySize <= 0 {
 		c.Server.MaxBodySize = defaultMaxBody
 	}
+	if err := validateRateRules(c.Server.RateLimit); err != nil {
+		return err
+	}
 	domains, err := normalizeVirtualHostDomains(c.Server.VirtualHostDomains)
 	if err != nil {
 		return err
@@ -231,6 +234,34 @@ func (c *Config) Validate() error {
 			default:
 				return fmt.Errorf("dynamic backend %q is not supported", c.Dynamic.Backend)
 			}
+		}
+	}
+	return nil
+}
+
+// validateRateRules rejects partially specified rules; a zero rate means the
+// rule is off, so it must not carry a burst either.
+func validateRateRules(r RateLimitConfig) error {
+	check := func(scope, name string, rule RateRule) error {
+		if rule.RPS < 0 || rule.Burst < 0 {
+			return fmt.Errorf("server.rate_limit.%s%s: rps and burst must not be negative", scope, name)
+		}
+		if rule.RPS == 0 && rule.Burst > 0 {
+			return fmt.Errorf("server.rate_limit.%s%s: burst requires a positive rps", scope, name)
+		}
+		return nil
+	}
+	if err := check("", "global", r.Global); err != nil {
+		return err
+	}
+	for name, rule := range r.Buckets {
+		if err := check("buckets.", name, rule); err != nil {
+			return err
+		}
+	}
+	for name, rule := range r.Backends {
+		if err := check("backends.", name, rule); err != nil {
+			return err
 		}
 	}
 	return nil
