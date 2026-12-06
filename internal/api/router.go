@@ -201,13 +201,6 @@ func requestIDFrom(ctx context.Context) string {
 	return ""
 }
 
-func stateFrom(ctx context.Context) *requestState {
-	if v, ok := ctx.Value(stateKey).(*requestState); ok {
-		return v
-	}
-	return &requestState{}
-}
-
 func isOperationalPath(path string) bool {
 	return path == "/healthz" || path == "/version" || path == "/metrics" || strings.HasPrefix(path, "/debug/pprof/")
 }

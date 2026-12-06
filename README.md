@@ -211,6 +211,6 @@ CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt
 - SSE-C 对象不支持 multipart、CopyObject 与 POST Object（`501`）；SSE-S3 / SSE-KMS 不支持（`501`）。加密用 CTR 模式，只保证机密性，完整性由 TLS 与请求校验和负责。
 - 条件写目前只在 local / NFS / WebDAV 上实现；generic S3 与原生 provider 尚未透传 `If-None-Match`，调用会得到 `501`。
 - WebDAV 后端支持 Range、条件头、CopyObject（COPY 方法）和 DeleteObjects；不支持 multipart 与 delimiter 列举，能力位会如实返回 `501`。CopyObject 的 `x-amz-metadata-directive: REPLACE` 无法在 WebDAV 上表达，返回 `501`。
-- 桶的 `?lifecycle` 在支持的后端上原样透传（当前是 generic S3 后端：网关用后端凭证重新签一个 `GET/PUT/DELETE /bucket?lifecycle`，不解析也不改写载荷）；其他后端与其余子资源（`?acl`、`?policy`、`?tagging`、`?versioning`、`?versions` 等）仍返回 `501`，不会被当成普通读写。只放行 lifecycle 的理由：它在后端纯后台执行，不参与请求鉴权。ACL 与 policy 都是资源侧的授权表达，透传会与 identities 白名单形成两套权限模型，调用方改了配置却看不到权限变化；tagging 的桶标签会被上游计费与生命周期规则消费，静默透传会把两套标签体系混在一起。`?location` 按 us-east-1 返回空的 `LocationConstraint`。
+- 桶的 `?lifecycle` 在 generic S3、MinIO、OSS 三种后端上原样透传：网关用自己的后端凭证发一个 `GET/PUT/DELETE /{bucket}?lifecycle`，请求体不解码也不改写，只有状态码参与映射。其余后端（COS / TOS / BOS / GCS / Azure / local / NFS / WebDAV）与其余子资源（`?acl`、`?policy`、`?tagging`、`?versioning`、`?versions` 等）返回 `501`，不会被当成普通读写。只放行 lifecycle 的理由：它在后端纯后台执行，不参与请求鉴权；ACL 与 policy 是资源侧授权，透传会与 identities 白名单形成两套权限模型；tagging 会被上游计费与生命周期规则消费。至于为什么不是所有后端都支持——COS/TOS/BOS 的 SDK 只提供强类型模型（TOS/BOS 的文档还是 JSON），往返一次会丢掉 SDK 不认识的字段，属于"看起来成功、语义已偏"，因此宁可拒绝。`?location` 按 us-east-1 返回空的 `LocationConstraint`。
 - POST Object 只在桶根路径生效，key 由表单提供；不支持 `x-amz-server-side-encryption` 等表单字段透传，遇到未覆盖的字段按 policy 拒绝。
 - 校验和只在写入时校验，不落库：后续 Get / Head 不返回 `x-amz-checksum-*`。
