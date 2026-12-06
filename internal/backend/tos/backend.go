@@ -89,7 +89,6 @@ func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsReque
 	in := &tos.ListObjectsV2Input{Bucket: req.Bucket}
 	in.Prefix = req.Prefix
 	in.Delimiter = req.Delimiter
-	in.EncodingType = req.EncodingType
 	in.MaxKeys = clampMaxKeys(req.MaxKeys)
 	// TOS V2 listing is marker based; luxi's continuation token is the marker.
 	if req.ContinuationToken != "" {

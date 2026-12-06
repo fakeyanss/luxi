@@ -107,9 +107,6 @@ func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsReque
 	if req.ContinuationToken != "" {
 		in.ContinuationToken = oss.Ptr(req.ContinuationToken)
 	}
-	if req.EncodingType != "" {
-		in.EncodingType = oss.Ptr(req.EncodingType)
-	}
 	out, err := d.client.ListObjectsV2(ctx, in)
 	if err != nil {
 		return contracts.ListObjectsResult{}, mapErr(err, native.OpBucket)

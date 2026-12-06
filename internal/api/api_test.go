@@ -179,6 +179,74 @@ func TestListObjectsRejectsMultiCharacterDelimiter(t *testing.T) {
 	}
 }
 
+func TestListObjectsEncodingTypeURL(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/test-bucket", "", nil); status != http.StatusOK {
+		t.Fatalf("CreateBucket status = %d", status)
+	}
+	key := "dir/a b&c.txt"
+	putURL := srv.URL + "/test-bucket/" + strings.ReplaceAll(key, " ", "%20")
+	if status, _, _ := request(t, client, http.MethodPut, putURL, "body", nil); status != http.StatusOK {
+		t.Fatalf("PutObject status = %d", status)
+	}
+
+	status, body, _ := request(t, client, http.MethodGet, srv.URL+"/test-bucket?list-type=2&encoding-type=url", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, "<EncodingType>url</EncodingType>") || !strings.Contains(body, "<Key>dir%2Fa+b%26c.txt</Key>") {
+		t.Fatalf("encoded V2 listing = %d %s", status, body)
+	}
+	status, body, _ = request(t, client, http.MethodGet, srv.URL+"/test-bucket?encoding-type=url", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, "<Key>dir%2Fa+b%26c.txt</Key>") {
+		t.Fatalf("encoded V1 listing = %d %s", status, body)
+	}
+	status, body, _ = request(t, client, http.MethodGet, srv.URL+"/test-bucket?encoding-type=base64", "", nil)
+	if status != http.StatusBadRequest || !strings.Contains(body, "encoding-type must be url") {
+		t.Fatalf("invalid encoding-type = %d %s", status, body)
+	}
+}
+
+func TestListObjectsMaxKeysZero(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/test-bucket", "", nil); status != http.StatusOK {
+		t.Fatalf("CreateBucket status = %d", status)
+	}
+	for _, key := range []string{"a.txt", "b.txt"} {
+		if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/test-bucket/"+key, key, nil); status != http.StatusOK {
+			t.Fatalf("PutObject %s status = %d", key, status)
+		}
+	}
+	status, body, _ := request(t, client, http.MethodGet, srv.URL+"/test-bucket?list-type=2&max-keys=0", "", nil)
+	if status != http.StatusOK || !strings.Contains(body, "<KeyCount>0</KeyCount>") || strings.Contains(body, "<Key>") {
+		t.Fatalf("max-keys=0 listing = %d %s", status, body)
+	}
+}
+
+func TestDeleteObjectsQuiet(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/test-bucket", "", nil); status != http.StatusOK {
+		t.Fatalf("CreateBucket status = %d", status)
+	}
+	for _, key := range []string{"a.txt", "b.txt"} {
+		if status, _, _ := request(t, client, http.MethodPut, srv.URL+"/test-bucket/"+key, key, nil); status != http.StatusOK {
+			t.Fatalf("PutObject %s status = %d", key, status)
+		}
+	}
+	body := "<Delete><Quiet>true</Quiet><Object><Key>a.txt</Key></Object><Object><Key>b.txt</Key></Object></Delete>"
+	status, response, _ := request(t, client, http.MethodPost, srv.URL+"/test-bucket?delete", body, nil)
+	if status != http.StatusOK || strings.Contains(response, "<Deleted>") {
+		t.Fatalf("quiet DeleteObjects = %d %s", status, response)
+	}
+	status, _, _ = request(t, client, http.MethodHead, srv.URL+"/test-bucket/a.txt", "", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("deleted object still readable, status = %d", status)
+	}
+}
+
 func TestCopyObject(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()

@@ -134,6 +134,7 @@ type uploadXML struct {
 
 type deleteObjectsXML struct {
 	XMLName xml.Name `xml:"Delete"`
+	Quiet   bool     `xml:"Quiet"`
 	Objects []struct {
 		Key string `xml:"Key"`
 	} `xml:"Object"`

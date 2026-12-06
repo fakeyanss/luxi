@@ -100,23 +100,24 @@ func (h *Handler) listObjects(w http.ResponseWriter, r *http.Request, state *req
 	if !usesListObjectsV2(r.URL.Query()) {
 		return h.listObjectsV1(w, r, state, bucket)
 	}
-	req, result, maxKeys, serr := h.collectListObjects(r, state, bucket, r.URL.Query())
+	req, result, maxKeys, encoding, serr := h.collectListObjects(r, state, bucket, r.URL.Query())
 	if serr != nil {
 		return serr
 	}
-	contents, prefixes := listXMLEntries(result)
+	encode := func(v string) string { return encodeListValue(v, encoding) }
+	contents, prefixes := listXMLEntriesWith(result, encode)
 	writeXML(w, http.StatusOK, listObjectsXML{
 		Xmlns:                 s3Namespace,
 		Name:                  bucket,
-		Prefix:                req.Prefix,
-		Delimiter:             req.Delimiter,
-		ContinuationToken:     req.ContinuationToken,
-		NextContinuationToken: result.NextContinuationToken,
-		StartAfter:            req.StartAfter,
+		Prefix:                encode(req.Prefix),
+		Delimiter:             encode(req.Delimiter),
+		ContinuationToken:     encode(req.ContinuationToken),
+		NextContinuationToken: encode(result.NextContinuationToken),
+		StartAfter:            encode(req.StartAfter),
 		KeyCount:              len(contents) + len(prefixes),
 		MaxKeys:               maxKeys,
 		IsTruncated:           result.IsTruncated,
-		EncodingType:          req.EncodingType,
+		EncodingType:          encoding,
 		Contents:              contents,
 		CommonPrefixes:        prefixes,
 	})
@@ -125,52 +126,57 @@ func (h *Handler) listObjects(w http.ResponseWriter, r *http.Request, state *req
 
 func (h *Handler) listObjectsV1(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) *contracts.S3Error {
 	q := r.URL.Query()
-	req, result, maxKeys, serr := h.collectListObjects(r, state, bucket, q)
+	req, result, maxKeys, encoding, serr := h.collectListObjects(r, state, bucket, q)
 	if serr != nil {
 		return serr
 	}
-	contents, prefixes := listXMLEntries(result)
+	encode := func(v string) string { return encodeListValue(v, encoding) }
+	contents, prefixes := listXMLEntriesWith(result, encode)
 	nextMarker := ""
 	if result.IsTruncated {
-		nextMarker = lastListEntry(result)
+		nextMarker = encode(lastListEntry(result))
 	}
 	writeXML(w, http.StatusOK, listObjectsV1XML{
 		Xmlns:          s3Namespace,
 		Name:           bucket,
-		Prefix:         req.Prefix,
-		Marker:         q.Get("marker"),
+		Prefix:         encode(req.Prefix),
+		Marker:         encode(q.Get("marker")),
 		NextMarker:     nextMarker,
-		Delimiter:      req.Delimiter,
+		Delimiter:      encode(req.Delimiter),
 		MaxKeys:        maxKeys,
 		IsTruncated:    result.IsTruncated,
-		EncodingType:   req.EncodingType,
+		EncodingType:   encoding,
 		Contents:       contents,
 		CommonPrefixes: prefixes,
 	})
 	return nil
 }
 
-func (h *Handler) collectListObjects(r *http.Request, state *requestState, bucket string, q url.Values) (contracts.ListObjectsRequest, contracts.ListObjectsResult, int, *contracts.S3Error) {
+func (h *Handler) collectListObjects(r *http.Request, state *requestState, bucket string, q url.Values) (contracts.ListObjectsRequest, contracts.ListObjectsResult, int, string, *contracts.S3Error) {
 	target, serr := h.resolve(bucket, state, false)
 	if serr != nil {
-		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, serr
+		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, "", serr
 	}
 	delimiter := q.Get("delimiter")
 	if delimiter != "" {
 		// S3 defines delimiter as a single character. Multi-character values
 		// have no portable semantics across backends, so reject them here.
 		if utf8.RuneCountInString(delimiter) != 1 {
-			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, contracts.InvalidArgument("delimiter must be a single character")
+			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, "", contracts.InvalidArgument("delimiter must be a single character")
 		}
 		if !target.Backend.Capability().ListDelimiter {
-			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, contracts.NotImplemented("delimiter listing is not supported by this backend")
+			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, "", contracts.NotImplemented("delimiter listing is not supported by this backend")
 		}
+	}
+	encoding := q.Get("encoding-type")
+	if encoding != "" && encoding != "url" {
+		return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, "", contracts.InvalidArgument("encoding-type must be url")
 	}
 	maxKeys := 1000
 	if raw := q.Get("max-keys"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 {
-			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, contracts.InvalidArgument("max-keys must be a non-negative integer")
+			return contracts.ListObjectsRequest{}, contracts.ListObjectsResult{}, 0, "", contracts.InvalidArgument("max-keys must be a non-negative integer")
 		}
 		maxKeys = n
 	}
@@ -181,7 +187,6 @@ func (h *Handler) collectListObjects(r *http.Request, state *requestState, bucke
 		ContinuationToken: q.Get("continuation-token"),
 		StartAfter:        q.Get("start-after"),
 		MaxKeys:           maxKeys,
-		EncodingType:      q.Get("encoding-type"),
 	}
 	if !usesListObjectsV2(q) {
 		req.ContinuationToken = ""
@@ -189,16 +194,26 @@ func (h *Handler) collectListObjects(r *http.Request, state *requestState, bucke
 	}
 	result, err := target.Backend.ListObjects(r.Context(), req)
 	if err != nil {
-		return req, contracts.ListObjectsResult{}, maxKeys, contracts.MapError(err)
+		return req, contracts.ListObjectsResult{}, maxKeys, encoding, contracts.MapError(err)
 	}
-	return req, result, maxKeys, nil
+	return req, result, maxKeys, encoding, nil
 }
 
-func listXMLEntries(result contracts.ListObjectsResult) ([]objectXML, []prefixXML) {
+// encodeListValue applies the S3 encoding-type=url rule at the protocol edge.
+// Backends always return raw keys, so encoding is never delegated upstream:
+// SDK-backed providers may already encode their own responses.
+func encodeListValue(value, encoding string) string {
+	if encoding == "url" {
+		return url.QueryEscape(value)
+	}
+	return value
+}
+
+func listXMLEntriesWith(result contracts.ListObjectsResult, encode func(string) string) ([]objectXML, []prefixXML) {
 	contents := make([]objectXML, 0, len(result.Objects))
 	for _, obj := range result.Objects {
 		contents = append(contents, objectXML{
-			Key:          obj.Key,
+			Key:          encode(obj.Key),
 			LastModified: s3Time(obj.LastModified),
 			ETag:         obj.ETag,
 			Size:         obj.Size,
@@ -208,7 +223,7 @@ func listXMLEntries(result contracts.ListObjectsResult) ([]objectXML, []prefixXM
 	}
 	prefixes := make([]prefixXML, 0, len(result.CommonPrefixes))
 	for _, p := range result.CommonPrefixes {
-		prefixes = append(prefixes, prefixXML{Prefix: p})
+		prefixes = append(prefixes, prefixXML{Prefix: encode(p)})
 	}
 	return contents, prefixes
 }
@@ -255,9 +270,11 @@ func (h *Handler) deleteObjects(w http.ResponseWriter, r *http.Request, state *r
 			}{Key: obj.Key, Code: serr.Code, Message: serr.Message})
 			continue
 		}
-		result.Deleted = append(result.Deleted, struct {
-			Key string `xml:"Key"`
-		}{Key: obj.Key})
+		if !req.Quiet {
+			result.Deleted = append(result.Deleted, struct {
+				Key string `xml:"Key"`
+			}{Key: obj.Key})
+		}
 	}
 	writeXML(w, http.StatusOK, result)
 	return nil

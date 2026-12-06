@@ -118,10 +118,9 @@ func (d *driver) DeleteBucket(ctx context.Context, bucket string) error {
 
 func (d *driver) ListObjects(ctx context.Context, req contracts.ListObjectsRequest) (contracts.ListObjectsResult, error) {
 	opt := &sdk.BucketGetOptions{
-		Prefix:       req.Prefix,
-		Delimiter:    req.Delimiter,
-		EncodingType: req.EncodingType,
-		MaxKeys:      clampMaxKeys(req.MaxKeys),
+		Prefix:    req.Prefix,
+		Delimiter: req.Delimiter,
+		MaxKeys:   clampMaxKeys(req.MaxKeys),
 	}
 	// COS list uses an opaque marker; luxi's continuation token is that marker.
 	if req.ContinuationToken != "" {

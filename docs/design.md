@@ -511,3 +511,10 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 - 删除零引用代码：`pkg/routines` 与 `native.Options.ConnectionString`；`pkg/logger` 移入 `internal/logger`。
 - 测试目标收敛：只保留 `make test` / `make all`（`go test ./...`）与进程级 `make e2e` / `make e2e-nfs`；HTTP 层 e2e 与 provider 线协议断言仍在原位置，由 `go test ./...` 统一执行。
 - 大文件按职责拆分：`api/handlers.go` → bucket/object/multipart/common 四个文件；`local/backend.go` → backend/bucket/list/object/path 五个文件；`config/config.go` → config/validate/options 三个文件。纯代码移动，行为未变。
+
+### 11.10 协议细节修订
+
+- virtual-host-style 由 `server.virtual_host_domains` 白名单开启，Host 解析集中在 `api/addressing.go`；DNS 通配解析与 TLS 证书属部署侧，不在实现范围内。SigV4 仍按收到的 Host 验签。
+- delimiter 按 S3 规范限定单个字符；多字符返回 `InvalidArgument`，单个多字节字符仍合法。
+- `encoding-type=url` 由 `api` 层独占序列化：后端统一返回原始 key，不再透传该参数给 OSS/COS/TOS/S3 SDK，避免上游已编码导致双重转义。
+- `max-keys=0` 返回空页并可标记 `IsTruncated`，不再被当作默认值 1000；`DeleteObjects` 支持 `Quiet`，安静模式只返回错误项。

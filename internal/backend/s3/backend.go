@@ -142,9 +142,6 @@ func (b *Backend) ListObjects(ctx context.Context, req contracts.ListObjectsRequ
 		}
 		in.MaxKeys = maxKeys
 	}
-	if req.EncodingType != "" {
-		in.EncodingType = types.EncodingType(req.EncodingType)
-	}
 
 	out, err := b.client.ListObjectsV2(ctx, in)
 	if err != nil {

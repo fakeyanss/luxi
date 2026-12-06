@@ -21,8 +21,8 @@ English: [README.en.md](README.en.md) · 设计大纲见 [docs/design.md](docs/d
 
 - 寻址：path-style，以及基于 `server.virtual_host_domains` 白名单的 virtual-host-style（DNS 通配解析与 TLS 证书由部署环境准备）
 - 桶操作：CreateBucket、HeadBucket、DeleteBucket、ListBuckets
-- 对象操作：PutObject、GetObject、HeadObject、DeleteObject、DeleteObjects、CopyObject
-- 列举：ListObjects V1（marker 分页）、ListObjects V2（continuation-token 分页）、单字符 delimiter / common prefixes
+- 对象操作：PutObject、GetObject、HeadObject、DeleteObject、DeleteObjects（quiet 模式）、CopyObject
+- 列举：ListObjects V1（marker 分页）、ListObjects V2（continuation-token 分页）、单字符 delimiter / common prefixes、`encoding-type=url`、`max-keys=0`
 - 传输：Range 单段读取、If-Match / If-None-Match 等条件头、`aws-chunked` 流式上传
 - Multipart：CreateMultipartUpload、UploadPart、CompleteMultipartUpload、AbortMultipartUpload、ListParts、ListMultipartUploads
 - Presigned URL：query SigV4 校验，含过期时间与参数篡改检测

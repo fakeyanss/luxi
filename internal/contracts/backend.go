@@ -46,7 +46,6 @@ type ListObjectsRequest struct {
 	ContinuationToken string
 	StartAfter        string
 	MaxKeys           int
-	EncodingType      string
 }
 
 // ListObjectsResult is the normalized list response.
