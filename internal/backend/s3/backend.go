@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/fakeyanss/luxi/internal/backend/sigv4http"
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 )
@@ -35,13 +36,10 @@ type Backend struct {
 	client *awss3.Client
 	cap    contracts.Capability
 
-	// Raw signing material for lifecycle passthrough, which bypasses the
-	// typed SDK so the payload stays opaque.
-	endpoint   string
-	region     string
-	accessKey  string
-	secretKey  string
-	httpClient *http.Client
+	// The typed SDK re-encodes a lifecycle document and drops what its model
+	// does not know, so that one document goes out through the raw signer
+	// instead. Embedding it also gives Backend the lifecycle methods.
+	*sigv4http.Forwarder
 }
 
 // New builds an S3 client with the backend's own static credentials. No
@@ -74,12 +72,14 @@ func New(cfg config.S3Backend) (*Backend, error) {
 	})
 
 	return &Backend{
-		client:     client,
-		endpoint:   strings.TrimRight(endpoint, "/"),
-		region:     region,
-		accessKey:  cfg.AccessKey,
-		secretKey:  cfg.SecretKey,
-		httpClient: &http.Client{Timeout: 30 * time.Second},
+		client: client,
+		Forwarder: &sigv4http.Forwarder{
+			Endpoint:  strings.TrimRight(endpoint, "/"),
+			Region:    region,
+			AccessKey: cfg.AccessKey,
+			SecretKey: cfg.SecretKey,
+			HTTP:      &http.Client{Timeout: 30 * time.Second},
+		},
 		cap: contracts.Capability{
 			CreateBucket:  true,
 			DeleteBucket:  true,
