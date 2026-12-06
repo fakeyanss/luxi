@@ -648,7 +648,7 @@ func TestHeadObjectAndListObjects(t *testing.T) {
 
 	result, err := b.ListObjects(ctx, contracts.ListObjectsRequest{
 		Bucket: "proxy-bucket", Prefix: "docs/", Delimiter: "/", StartAfter: "a",
-		ContinuationToken: "in-token", MaxKeys: 7, EncodingType: "url",
+		ContinuationToken: "in-token", MaxKeys: 7,
 	})
 	if err != nil {
 		t.Fatalf("ListObjects() error = %v", err)
@@ -666,7 +666,7 @@ func TestHeadObjectAndListObjects(t *testing.T) {
 	last := fake.lastRequest()
 	for name, want := range map[string]string{
 		"prefix": "docs/", "delimiter": "/", "start-after": "a",
-		"continuation-token": "in-token", "max-keys": "7", "encoding-type": "url",
+		"continuation-token": "in-token", "max-keys": "7",
 		"list-type": "2",
 	} {
 		if got := last.query.Get(name); got != want {

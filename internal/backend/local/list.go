@@ -120,8 +120,19 @@ func (b *Backend) ListObjects(_ context.Context, req contracts.ListObjectsReques
 		startAfter = string(decoded)
 	}
 	maxKeys := req.MaxKeys
-	if maxKeys <= 0 || maxKeys > 1000 {
+	if maxKeys < 0 {
+		maxKeys = 0
+	}
+	if maxKeys > 1000 {
 		maxKeys = 1000
+	}
+	if maxKeys == 0 {
+		for _, e := range entries {
+			if e.name > startAfter {
+				return contracts.ListObjectsResult{IsTruncated: true}, nil
+			}
+		}
+		return contracts.ListObjectsResult{}, nil
 	}
 	result := contracts.ListObjectsResult{}
 	for _, e := range entries {

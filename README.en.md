@@ -23,8 +23,8 @@ Core boundary: **luxi holds no metadata. With luxi stopped, backend data stays i
 
 - Addressing: path-style plus virtual-host-style gated by the `server.virtual_host_domains` allowlist (wildcard DNS and TLS certificates are prepared outside luxi)
 - Bucket operations: CreateBucket, HeadBucket, DeleteBucket, ListBuckets
-- Object operations: PutObject, GetObject, HeadObject, DeleteObject, DeleteObjects, CopyObject
-- Listing: ListObjects V1 (marker paging), ListObjects V2 (continuation-token paging), single-character delimiter / common prefixes
+- Object operations: PutObject, GetObject, HeadObject, DeleteObject, DeleteObjects (quiet mode), CopyObject
+- Listing: ListObjects V1 (marker paging), ListObjects V2 (continuation-token paging), single-character delimiter / common prefixes, `encoding-type=url`, `max-keys=0`
 - Transfer: single-range GET, conditional headers (`If-Match` / `If-None-Match`), streaming `aws-chunked` uploads
 - Multipart: CreateMultipartUpload, UploadPart, CompleteMultipartUpload, AbortMultipartUpload, ListParts, ListMultipartUploads
 - Presigned URL: query SigV4 verification with expiry and parameter-tamper detection
