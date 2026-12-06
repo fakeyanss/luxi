@@ -27,6 +27,7 @@ English: [README.en.md](README.en.md) · 设计大纲见 [docs/design.md](docs/d
 - 完整性：`Content-MD5` 与 `x-amz-checksum-*` 在读取时校验，不匹配返回 `BadDigest`，不会落下半个对象
 - Multipart：CreateMultipartUpload、UploadPart、UploadPartCopy、CompleteMultipartUpload、AbortMultipartUpload、ListParts（`part-number-marker` / `max-parts`）、ListMultipartUploads（`prefix` / `delimiter` / `key-marker` / `upload-id-marker` / `max-uploads`）
 - Presigned URL：query SigV4 校验，含过期时间与参数篡改检测
+- POST Object：浏览器表单直传，校验 presigned POST policy（签名、过期、`eq` / `starts-with` / `content-length-range` 条件与字段覆盖），支持 `${filename}`、`success_action_status` 与 `success_action_redirect`
 
 **鉴权与安全**
 
@@ -206,5 +207,5 @@ CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt
 - 通用 S3 后端必须用 `backends.s3` 提供 endpoint / region / access_key / secret_key；客户端凭证不会透传到上游。对非 `io.Seeker` 输入，PutObject / UploadPart 返回的大小为 0，Head / Get / List 返回准确大小。
 - WebDAV 后端支持 Range、条件头、CopyObject（COPY 方法）和 DeleteObjects；不支持 multipart 与 delimiter 列举，能力位会如实返回 `501`。CopyObject 的 `x-amz-metadata-directive: REPLACE` 无法在 WebDAV 上表达，返回 `501`。
 - 未实现的桶/对象子资源（`?acl`、`?tagging`、`?versioning`、`?policy`、`?versions` 等）在进入后端之前就返回 `501`，不会被当成普通读写；`?location` 按 us-east-1 返回空的 `LocationConstraint`。
-- POST Object 表单直传（浏览器表单、presigned POST policy）未实现，返回 `501`。
+- POST Object 只在桶根路径生效，key 由表单提供；不支持 `x-amz-server-side-encryption` 等表单字段透传，遇到未覆盖的字段按 policy 拒绝。
 - 校验和只在写入时校验，不落库：后续 Get / Head 不返回 `x-amz-checksum-*`。

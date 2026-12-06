@@ -62,6 +62,15 @@ type listObjectsV1XML struct {
 	CommonPrefixes []prefixXML `xml:"CommonPrefixes"`
 }
 
+// postResponseXML is the optional success_action_status=201 body of POST Object.
+type postResponseXML struct {
+	XMLName  xml.Name `xml:"PostResponse"`
+	Location string   `xml:"Location"`
+	Bucket   string   `xml:"Bucket"`
+	Key      string   `xml:"Key"`
+	ETag     string   `xml:"ETag"`
+}
+
 type copyObjectResultXML struct {
 	XMLName      xml.Name `xml:"CopyObjectResult"`
 	ETag         string   `xml:"ETag"`

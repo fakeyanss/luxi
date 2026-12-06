@@ -29,6 +29,7 @@ Core boundary: **luxi holds no metadata. With luxi stopped, backend data stays i
 - Integrity: `Content-MD5` and `x-amz-checksum-*` are verified while the body streams; a mismatch returns `BadDigest` before any object is committed
 - Multipart: CreateMultipartUpload, UploadPart, UploadPartCopy, CompleteMultipartUpload, AbortMultipartUpload, ListParts (`part-number-marker` / `max-parts`), ListMultipartUploads (`prefix` / `delimiter` / `key-marker` / `upload-id-marker` / `max-uploads`)
 - Presigned URL: query SigV4 verification with expiry and parameter-tamper detection
+- POST Object: browser form uploads validated against a presigned POST policy (signature, expiry, `eq` / `starts-with` / `content-length-range` conditions, and field coverage), with `${filename}`, `success_action_status` and `success_action_redirect`
 
 **Authentication and security**
 
@@ -209,5 +210,5 @@ CI is configured in `.github/workflows/ci.yml`: pushes to `main` and pull reques
 - The generic S3 backend must be configured under `backends.s3` with endpoint / region / access_key / secret_key; client credentials are never forwarded upstream. For non-`io.Seeker` inputs, PutObject / UploadPart report size 0 while Head / Get / List report accurate sizes.
 - The WebDAV backend supports Range, conditional headers, CopyObject (COPY method) and DeleteObjects; multipart and delimiter listing are not supported and report `501` through the capability bits. `x-amz-metadata-directive: REPLACE` cannot be expressed over WebDAV and returns `501`.
 - Bucket and object subresources that luxi does not implement (`?acl`, `?tagging`, `?versioning`, `?policy`, `?versions`, ...) are rejected with `501` before reaching a backend instead of being treated as a plain read or write. `?location` answers with an empty `LocationConstraint`, matching us-east-1.
-- POST Object form uploads (browser forms, presigned POST policies) are not implemented and return `501`.
+- POST Object only works on the bucket root, with the key supplied by the form; form fields such as `x-amz-server-side-encryption` are not forwarded to backends and are rejected unless the policy covers them.
 - Checksums are verified on write but not persisted, so later Get / Head responses do not carry `x-amz-checksum-*`.
