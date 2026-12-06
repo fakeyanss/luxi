@@ -154,6 +154,24 @@ type ListPartsResult struct {
 	IsTruncated bool
 }
 
+// BucketSubresourceResult is the raw representation of a bucket
+// configuration subresource, passed through untouched.
+type BucketSubresourceResult struct {
+	Body        []byte
+	ContentType string
+}
+
+// BucketSubresourceBackend is the optional interface for backends that can
+// pass bucket configuration subresources (policy, lifecycle, ACL, tagging)
+// through to their own control plane. Backends that do not implement it keep
+// returning 501 for those requests.
+type BucketSubresourceBackend interface {
+	SupportsBucketSubresource(name string) bool
+	GetBucketSubresource(ctx context.Context, bucket, name string) (BucketSubresourceResult, error)
+	PutBucketSubresource(ctx context.Context, bucket, name string, body io.Reader, contentLength int64, contentType string) error
+	DeleteBucketSubresource(ctx context.Context, bucket, name string) error
+}
+
 // StorageBackend is the interface every backend implements.
 type StorageBackend interface {
 	Capability() Capability

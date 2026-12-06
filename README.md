@@ -211,6 +211,6 @@ CI 配置见 `.github/workflows/ci.yml`：push 到 `main` 或提 PR 时跑 gofmt
 - SSE-C 对象不支持 multipart、CopyObject 与 POST Object（`501`）；SSE-S3 / SSE-KMS 不支持（`501`）。加密用 CTR 模式，只保证机密性，完整性由 TLS 与请求校验和负责。
 - 条件写目前只在 local / NFS / WebDAV 上实现；generic S3 与原生 provider 尚未透传 `If-None-Match`，调用会得到 `501`。
 - WebDAV 后端支持 Range、条件头、CopyObject（COPY 方法）和 DeleteObjects；不支持 multipart 与 delimiter 列举，能力位会如实返回 `501`。CopyObject 的 `x-amz-metadata-directive: REPLACE` 无法在 WebDAV 上表达，返回 `501`。
-- 未实现的桶/对象子资源（`?acl`、`?tagging`、`?versioning`、`?policy`、`?versions` 等）在进入后端之前就返回 `501`，不会被当成普通读写；`?location` 按 us-east-1 返回空的 `LocationConstraint`。
+- 桶的 `?policy` / `?lifecycle` / `?tagging` / `?acl` 在支持的后端上原样透传（当前是 generic S3 后端：网关用后端凭证重新签一个 `GET/PUT/DELETE /bucket?xxx`，不解析也不改写载荷）；其他后端与其余子资源（`?versioning`、`?versions` 等）仍返回 `501`，不会被当成普通读写。`?location` 按 us-east-1 返回空的 `LocationConstraint`。
 - POST Object 只在桶根路径生效，key 由表单提供；不支持 `x-amz-server-side-encryption` 等表单字段透传，遇到未覆盖的字段按 policy 拒绝。
 - 校验和只在写入时校验，不落库：后续 Get / Head 不返回 `x-amz-checksum-*`。

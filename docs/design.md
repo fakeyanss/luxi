@@ -530,3 +530,10 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 - **multipart 列举分页**：`ListParts` 支持 `part-number-marker` / `max-parts`，`ListMultipartUploads` 支持 `prefix` / `delimiter` / `key-marker` / `upload-id-marker` / `max-uploads`，两者都返回真实的 `IsTruncated` 与下一页标记，并按 key + uploadId 排序。分页放在协议层，后端仍返回完整列表。
 - **native 的列举信息**：`ListMultipartUploads` 之前返回空 key。暂存标记对象现在保存目标 key（`luxi-mpu-key`，完成时剔除），列举时回读，`Initiated` 取标记对象的修改时间。
 - **WebDAV 能力补齐**：Range、条件头、CopyObject（COPY 方法）与 DeleteMulti 打开；multipart 与 delimiter 列举仍不支持并如实 `501`。
+### 11.12 POST Object、条件写、SSE-C、限流与子资源透传
+
+- **POST Object** 在 `api` 层实现：流式解析 `multipart/form-data`，校验 policy 签名、过期、`eq` / `starts-with` / `content-length-range` 与字段覆盖，再把 `file` 部分交给普通 PutObject。`x-amz-algorithm` / `x-amz-credential` / `x-amz-date` 与 `policy`、`x-amz-signature`、`file`、`x-ignore-*` 一样豁免字段覆盖检查——boto3 生成的 policy 本来就不列它们。
+- **条件写**落在后端：`Capability.ConditionalWrite` + `PutObjectOptions.IfMatch/IfNoneMatch`。local / NFS 用 `link(2)` 做 create-if-absent，`EEXIST` 即 `412`，不依赖"先查后写"；WebDAV 透传两个头。其余后端返回 `501` 而不是忽略前提条件。
+- **SSE-C** 在 `api` 层做 AES-256-CTR 透明加解密，后端只看到密文。客户密钥不落库，元数据仅保留 IV 与 key MD5（`luxi-sse-c-*` 保留前缀，响应剥离且不允许客户端通过 `x-amz-meta-` 伪造）。Range 读按密文偏移定位 keystream。multipart、CopyObject、POST Object 的 SSE-C 组合返回 `501`。
+- **限流**是单进程令牌桶：`server.rate_limit` 的 global / per-bucket / per-backend 三档必须同时允许。luxi 无状态，多实例各限各的份额，不引外部存储。
+- **子资源透传**通过可选接口 `contracts.BucketSubresourceBackend` 表达：实现了就转发 `?policy` / `?lifecycle` / `?tagging` / `?acl`，没实现仍是 `501`。generic S3 后端用 v4 签名直接发原始 HTTP，而不是调 SDK 强类型方法，因为载荷对网关应当是不透明的，各家序列化差异不该在网关里被重新解释。
