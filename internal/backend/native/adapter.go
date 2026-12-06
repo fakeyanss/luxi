@@ -26,10 +26,21 @@ type primitives interface {
 	DeleteObject(ctx context.Context, bucket, key string) error
 }
 
+// subresourceDriver is the optional capability behind
+// contracts.BucketSubresourceBackend: a driver that can move a bucket
+// configuration document without decoding it.
+type subresourceDriver interface {
+	SupportsBucketSubresource(name string) bool
+	GetBucketSubresource(ctx context.Context, bucket, name string) (contracts.BucketSubresourceResult, error)
+	PutBucketSubresource(ctx context.Context, bucket, name string, body io.Reader, contentLength int64, contentType string) error
+	DeleteBucketSubresource(ctx context.Context, bucket, name string) error
+}
+
 // adapter implements contracts.StorageBackend on top of primitives.
 type adapter struct {
 	p   primitives
 	cap contracts.Capability
+	sub subresourceDriver // nil when the driver cannot forward bucket config
 }
 
 // Adapt wraps an SDK wrapper into the full contracts.StorageBackend.
@@ -45,7 +56,8 @@ func Adapt(p primitives) contracts.StorageBackend {
 	cap.DeleteMulti = true
 	cap.Multipart = true
 	cap.PresignProxy = false
-	return &adapter{p: p, cap: cap}
+	sub, _ := p.(subresourceDriver)
+	return &adapter{p: p, cap: cap, sub: sub}
 }
 
 func (b *adapter) Capability() contracts.Capability { return b.cap }
@@ -112,3 +124,32 @@ func (b *adapter) CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, 
 }
 
 var _ contracts.StorageBackend = (*adapter)(nil)
+
+// The subresource methods satisfy contracts.BucketSubresourceBackend for every
+// native backend: drivers that cannot forward a document simply answer false
+// here, and the API layer turns that into 501.
+
+func (b *adapter) SupportsBucketSubresource(name string) bool {
+	return b.sub != nil && b.sub.SupportsBucketSubresource(name)
+}
+
+func (b *adapter) GetBucketSubresource(ctx context.Context, bucket, name string) (contracts.BucketSubresourceResult, error) {
+	if b.sub == nil {
+		return contracts.BucketSubresourceResult{}, contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
+	}
+	return b.sub.GetBucketSubresource(ctx, bucket, name)
+}
+
+func (b *adapter) PutBucketSubresource(ctx context.Context, bucket, name string, body io.Reader, contentLength int64, contentType string) error {
+	if b.sub == nil {
+		return contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
+	}
+	return b.sub.PutBucketSubresource(ctx, bucket, name, body, contentLength, contentType)
+}
+
+func (b *adapter) DeleteBucketSubresource(ctx context.Context, bucket, name string) error {
+	if b.sub == nil {
+		return contracts.NotImplemented("the bucket subresource " + name + " is not supported by this backend")
+	}
+	return b.sub.DeleteBucketSubresource(ctx, bucket, name)
+}

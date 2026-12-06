@@ -413,13 +413,3 @@ func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, stat
 		return true, contracts.NotImplemented("method is not supported on a bucket subresource")
 	}
 }
-
-func (h *Handler) subresourceBackend(bucket string, state *requestState, method string) (contracts.BucketSubresourceBackend, bool, *contracts.S3Error) {
-	write := method == http.MethodPut || method == http.MethodDelete
-	target, serr := h.resolve(bucket, state, write)
-	if serr != nil {
-		return nil, false, serr
-	}
-	sub, ok := target.Backend.(contracts.BucketSubresourceBackend)
-	return sub, ok, nil
-}
