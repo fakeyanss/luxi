@@ -56,6 +56,7 @@ English: [README.en.md](README.en.md) · 设计大纲见 [docs/design.md](docs/d
 - 访问日志：req-id、身份、method、bucket、key、状态码、字节数、耗时、命中后端、上游状态码
 - `/healthz`、`/version`
 - `/metrics`：Prometheus 文本格式，请求数、延迟 summary、响应字节数
+- 限流：单进程令牌桶，`server.rate_limit` 下配 global / 每桶 / 每后端三档（`rps` + `burst`），超限返回 `503 SlowDown` 与 `Retry-After`；无外部依赖，多实例各自限各自的份额
 - `/debug/pprof/`：由 `server.pprof_enabled` 开启
 - `SIGHUP` 重新加载配置：重建依赖图并原子替换，失败时保留旧配置
 
