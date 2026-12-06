@@ -372,8 +372,8 @@ func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, stat
 		// fall through to the 501 guard and hide the real cause.
 		return true, serr
 	}
-	sub, ok := target.Backend.(contracts.BucketSubresourceBackend)
-	if !ok || !sub.SupportsBucketSubresource("lifecycle") {
+	lifecycle, ok := target.Backend.(contracts.BucketLifecycleBackend)
+	if !ok {
 		// The backend cannot serve the subresource at all. Existence is still
 		// probed first so a typo reads as 404 instead of 501.
 		if err := target.Backend.HeadBucket(r.Context(), bucket); err != nil {
@@ -381,10 +381,9 @@ func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, stat
 		}
 		return false, nil
 	}
-	name := "lifecycle"
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		result, err := sub.GetBucketSubresource(r.Context(), bucket, name)
+		result, err := lifecycle.GetBucketLifecycle(r.Context(), bucket)
 		if err != nil {
 			return true, contracts.MapError(err)
 		}
@@ -398,13 +397,13 @@ func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, stat
 		return true, nil
 	case http.MethodPut:
 		body := limitBody(r.Body, h.current().Config.Server.MaxBodySize, requestContentLength(r))
-		if err := sub.PutBucketSubresource(r.Context(), bucket, name, body, requestContentLength(r), r.Header.Get("Content-Type")); err != nil {
+		if err := lifecycle.PutBucketLifecycle(r.Context(), bucket, body); err != nil {
 			return true, contracts.MapError(err)
 		}
 		w.WriteHeader(http.StatusOK)
 		return true, nil
 	case http.MethodDelete:
-		if err := sub.DeleteBucketSubresource(r.Context(), bucket, name); err != nil {
+		if err := lifecycle.DeleteBucketLifecycle(r.Context(), bucket); err != nil {
 			return true, contracts.MapError(err)
 		}
 		w.WriteHeader(http.StatusNoContent)

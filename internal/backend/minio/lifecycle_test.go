@@ -45,29 +45,23 @@ func TestLifecyclePassthrough(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub, ok := backend.(contracts.BucketSubresourceBackend)
+	sub, ok := backend.(contracts.BucketLifecycleBackend)
 	if !ok {
-		t.Fatal("minio backend does not expose bucket subresources")
-	}
-	if !sub.SupportsBucketSubresource("lifecycle") {
-		t.Fatal("lifecycle must be supported")
-	}
-	if sub.SupportsBucketSubresource("policy") || sub.SupportsBucketSubresource("acl") || sub.SupportsBucketSubresource("tagging") {
-		t.Fatal("authorization and tagging documents must not be forwarded")
+		t.Fatal("minio backend does not expose the bucket lifecycle")
 	}
 
 	ctx := context.Background()
-	result, err := sub.GetBucketSubresource(ctx, "b1", "lifecycle")
+	result, err := sub.GetBucketLifecycle(ctx, "b1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(result.Body) != "<LifecycleConfiguration/>" {
 		t.Fatalf("lifecycle body = %q", result.Body)
 	}
-	if err := sub.PutBucketSubresource(ctx, "b1", "lifecycle", strings.NewReader("<LifecycleConfiguration/>"), 24, "application/xml"); err != nil {
+	if err := sub.PutBucketLifecycle(ctx, "b1", strings.NewReader("<LifecycleConfiguration/>")); err != nil {
 		t.Fatal(err)
 	}
-	if err := sub.DeleteBucketSubresource(ctx, "b1", "lifecycle"); err != nil {
+	if err := sub.DeleteBucketLifecycle(ctx, "b1"); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 3 || seen[0] != "GET /b1?lifecycle" || seen[1] != "PUT /b1?lifecycle" || seen[2] != "DELETE /b1?lifecycle" {

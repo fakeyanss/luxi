@@ -35,7 +35,7 @@ type Backend struct {
 	client *awss3.Client
 	cap    contracts.Capability
 
-	// Raw signing material for subresource passthrough, which bypasses the
+	// Raw signing material for lifecycle passthrough, which bypasses the
 	// typed SDK so the payload stays opaque.
 	endpoint   string
 	region     string

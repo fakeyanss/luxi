@@ -26,7 +26,7 @@ type driver struct {
 	client *sdk.Client
 	// Forwarder reaches the same endpoint without the SDK so a bucket document
 	// can be forwarded byte-for-byte; MinIO accepts standard SigV4. Embedding it
-	// also gives the driver the bucket-subresource methods.
+	// also gives the driver the bucket lifecycle methods.
 	*s3raw.Forwarder
 }
 

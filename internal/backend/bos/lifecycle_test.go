@@ -63,13 +63,13 @@ func TestLifecycleConversion(t *testing.T) {
 		}
 	})
 
-	sub, ok := backend.(contracts.BucketSubresourceBackend)
+	sub, ok := backend.(contracts.BucketLifecycleBackend)
 	if !ok {
-		t.Fatal("bos backend does not expose bucket subresources")
+		t.Fatal("bos backend does not expose the bucket lifecycle")
 	}
 	ctx := context.Background()
 
-	result, err := sub.GetBucketSubresource(ctx, "test-bucket", "lifecycle")
+	result, err := sub.GetBucketLifecycle(ctx, "test-bucket")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestLifecycleConversion(t *testing.T) {
 		t.Fatalf("ARCHIVE was not mapped to GLACIER: %s", xmlBody)
 	}
 
-	if err := sub.PutBucketSubresource(ctx, "test-bucket", "lifecycle", strings.NewReader(s3LifecycleXML), int64(len(s3LifecycleXML)), "application/xml"); err != nil {
+	if err := sub.PutBucketLifecycle(ctx, "test-bucket", strings.NewReader(s3LifecycleXML)); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
@@ -101,26 +101,13 @@ func TestLifecycleUnsupportedRuleIsRejected(t *testing.T) {
 	backend := newTestBackend(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Error("an unsupported rule must not reach the upstream service")
 	})
-	sub := backend.(contracts.BucketSubresourceBackend)
+	sub := backend.(contracts.BucketLifecycleBackend)
 	doc := `<LifecycleConfiguration><Rule><ID>tags</ID><Status>Enabled</Status>
   <Filter><Tag><Key>team</Key><Value>data</Value></Tag></Filter>
   <Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>`
-	err := sub.PutBucketSubresource(context.Background(), "test-bucket", "lifecycle", strings.NewReader(doc), int64(len(doc)), "application/xml")
+	err := sub.PutBucketLifecycle(context.Background(), "test-bucket", strings.NewReader(doc))
 	var s3err *contracts.S3Error
 	if !errors.As(err, &s3err) || s3err.Status != http.StatusNotImplemented {
 		t.Fatalf("want 501 unsupported, got %v", err)
-	}
-}
-
-func TestLifecycleRejectsForeignSubresource(t *testing.T) {
-	backend := newTestBackend(t, func(w http.ResponseWriter, r *http.Request) {
-		t.Error("no upstream call expected")
-	})
-	sub := backend.(contracts.BucketSubresourceBackend)
-	if sub.SupportsBucketSubresource("policy") {
-		t.Fatal("bucket policy must not be forwarded")
-	}
-	if _, err := sub.GetBucketSubresource(context.Background(), "test-bucket", "policy"); err == nil {
-		t.Fatal("want an error for policy")
 	}
 }
