@@ -357,12 +357,12 @@ func checkBucketAccess(bucket string, state *requestState) *contracts.S3Error {
 	return nil
 }
 
-// bucketSubresource passes policy / lifecycle / tagging / ACL through to
+// bucketSubresource passes policy and lifecycle configuration through to
 // backends that implement the optional interface. The payload is opaque: luxi
 // neither parses nor rewrites it, so provider-specific dialects survive.
 func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, state *requestState, bucket string) (bool, *contracts.S3Error) {
 	q := r.URL.Query()
-	if !q.Has("policy") && !q.Has("lifecycle") && !q.Has("tagging") && !q.Has("acl") {
+	if !q.Has("policy") && !q.Has("lifecycle") {
 		return false, nil
 	}
 	sub, ok := h.subresourceBackend(bucket, state, r.Method)
@@ -370,7 +370,7 @@ func (h *Handler) bucketSubresource(w http.ResponseWriter, r *http.Request, stat
 		return false, nil
 	}
 	name := ""
-	for _, candidate := range []string{"policy", "lifecycle", "tagging", "acl"} {
+	for _, candidate := range []string{"policy", "lifecycle"} {
 		if q.Has(candidate) && sub.SupportsBucketSubresource(candidate) {
 			name = candidate
 			break
