@@ -1,11 +1,11 @@
-// Package s3raw forwards bucket configuration documents to an S3-compatible
-// endpoint as raw signed HTTP.
+// Package sigv4http sends raw HTTP requests signed with AWS Signature Version 4.
 //
-// It exists because the typed SDK models decode a document into the fields the
-// SDK version happens to know, and re-encoding it silently drops everything
-// else. A passthrough must not reinterpret the payload, so the bytes go out as
-// they came in and only the status code is inspected.
-package s3raw
+// It exists for the two drivers whose SDK offers no raw request channel: the
+// generic S3 client, whose typed lifecycle model would re-encode the document
+// and drop unknown elements, and MinIO, whose SDK has no such channel at all. A
+// passthrough must not reinterpret the payload, so bytes go out as they came in
+// and only the status code is inspected.
+package sigv4http
 
 import (
 	"bytes"

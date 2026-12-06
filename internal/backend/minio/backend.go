@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/fakeyanss/luxi/internal/backend/native"
-	"github.com/fakeyanss/luxi/internal/backend/s3raw"
+	"github.com/fakeyanss/luxi/internal/backend/sigv4http"
 	"github.com/fakeyanss/luxi/internal/config"
 	"github.com/fakeyanss/luxi/internal/contracts"
 	sdk "github.com/minio/minio-go/v7"
@@ -27,7 +27,7 @@ type driver struct {
 	// Forwarder reaches the same endpoint without the SDK so a bucket document
 	// can be forwarded byte-for-byte; MinIO accepts standard SigV4. Embedding it
 	// also gives the driver the bucket lifecycle methods.
-	*s3raw.Forwarder
+	*sigv4http.Forwarder
 }
 
 // New builds a MinIO client with the backend's own static V4 credentials.
@@ -69,7 +69,7 @@ func New(o config.ProviderSpec) (contracts.StorageBackend, error) {
 	if !secure {
 		scheme = "http"
 	}
-	raw := &s3raw.Forwarder{
+	raw := &sigv4http.Forwarder{
 		Endpoint:  scheme + "://" + endpoint,
 		Region:    o.Region,
 		AccessKey: o.AccessKey,
