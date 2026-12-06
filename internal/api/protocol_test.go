@@ -363,3 +363,45 @@ func TestStreamingUploadWithTrailerChecksum(t *testing.T) {
 		t.Fatalf("object after rejected trailer = %d, want 404", status)
 	}
 }
+
+func TestPutObjectConditionalWrites(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	mustCreateBucket(t, srv.URL, "cond-bucket")
+
+	status, body, headers := request(t, client, http.MethodPut, srv.URL+"/cond-bucket/a.txt", "first",
+		map[string]string{"If-None-Match": "*"})
+	if status != http.StatusOK {
+		t.Fatalf("create-if-absent = %d %s", status, body)
+	}
+	etag := headers.Get("ETag")
+
+	status, body, _ = request(t, client, http.MethodPut, srv.URL+"/cond-bucket/a.txt", "second",
+		map[string]string{"If-None-Match": "*"})
+	if status != http.StatusPreconditionFailed {
+		t.Fatalf("create-if-absent on existing object = %d %s", status, body)
+	}
+	if status, got, _ := request(t, client, http.MethodGet, srv.URL+"/cond-bucket/a.txt", "", nil); status != http.StatusOK || got != "first" {
+		t.Fatalf("object after failed conditional write = %d %q", status, got)
+	}
+
+	status, body, _ = request(t, client, http.MethodPut, srv.URL+"/cond-bucket/a.txt", "second",
+		map[string]string{"If-Match": etag})
+	if status != http.StatusOK {
+		t.Fatalf("if-match with current etag = %d %s", status, body)
+	}
+	status, body, _ = request(t, client, http.MethodPut, srv.URL+"/cond-bucket/a.txt", "third",
+		map[string]string{"If-Match": etag})
+	if status != http.StatusPreconditionFailed {
+		t.Fatalf("if-match with stale etag = %d %s", status, body)
+	}
+	status, body, _ = request(t, client, http.MethodPut, srv.URL+"/cond-bucket/missing.txt", "x",
+		map[string]string{"If-Match": `"deadbeef"`})
+	if status != http.StatusPreconditionFailed {
+		t.Fatalf("if-match on missing object = %d %s", status, body)
+	}
+	if status, _, _ := request(t, client, http.MethodHead, srv.URL+"/cond-bucket/missing.txt", "", nil); status != http.StatusNotFound {
+		t.Fatalf("failed if-match created an object: %d", status)
+	}
+}

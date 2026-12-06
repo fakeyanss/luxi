@@ -39,15 +39,16 @@ func New(root string) (*Backend, error) {
 	return &Backend{
 		root: abs,
 		cap: contracts.Capability{
-			CreateBucket:  true,
-			DeleteBucket:  true,
-			Range:         true,
-			Conditional:   true,
-			Copy:          true,
-			DeleteMulti:   true,
-			Multipart:     true,
-			ListDelimiter: true,
-			PresignProxy:  false,
+			CreateBucket:     true,
+			DeleteBucket:     true,
+			Range:            true,
+			Conditional:      true,
+			Copy:             true,
+			DeleteMulti:      true,
+			Multipart:        true,
+			ListDelimiter:    true,
+			PresignProxy:     false,
+			ConditionalWrite: true,
 		},
 	}, nil
 }
