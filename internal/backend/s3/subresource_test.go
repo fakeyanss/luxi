@@ -68,11 +68,24 @@ func TestBucketSubresourcePassthrough(t *testing.T) {
 
 func TestBucketSubresourceNotFoundMapping(t *testing.T) {
 	b, _ := newSubresourceBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		// The bucket exists but has no configuration.
+		if r.Method == http.MethodHead && r.URL.RawQuery == "" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 	})
 	_, err := b.GetBucketSubresource(context.Background(), "b1", "lifecycle")
 	if err == nil || !strings.Contains(err.Error(), "NoSuchLifecycleConfiguration") {
 		t.Fatalf("missing lifecycle error = %v", err)
+	}
+
+	missing, _ := newSubresourceBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	_, err = missing.GetBucketSubresource(context.Background(), "gone", "lifecycle")
+	if err == nil || !strings.Contains(err.Error(), "NoSuchBucket") {
+		t.Fatalf("missing bucket error = %v", err)
 	}
 	for _, name := range []string{"policy", "policyStatus", "versioning", "tagging", "acl"} {
 		if b.SupportsBucketSubresource(name) {
