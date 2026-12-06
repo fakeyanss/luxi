@@ -20,17 +20,16 @@ import (
 // serialize it differently, and a passthrough should not reinterpret it.
 const maxSubresourceSize = 5 << 20
 
-// Only configuration that the gateway itself does not interpret is forwarded.
-// ACL is excluded because access control stays with the identity whitelist;
-// tagging is excluded because bucket tags are consumed by billing and
-// lifecycle rules upstream, so a silent passthrough would mix taxonomies.
-var bucketSubresources = map[string]bool{
-	"policy":    true,
-	"lifecycle": true,
-}
+// Only lifecycle is forwarded. It runs entirely in the background upstream and
+// never takes part in request authorization, so forwarding it cannot silently
+// change who may do what. ACL and bucket policy stay unsupported because they
+// would form a second authorization model next to the identity whitelist;
+// tagging stays unsupported because upstream bucket tags feed billing and
+// lifecycle rules, so forwarding them would mix two taxonomies.
+const forwardedSubresource = "lifecycle"
 
 func (b *Backend) SupportsBucketSubresource(name string) bool {
-	return bucketSubresources[name]
+	return name == forwardedSubresource
 }
 
 func (b *Backend) GetBucketSubresource(ctx context.Context, bucket, name string) (contracts.BucketSubresourceResult, error) {
@@ -81,7 +80,7 @@ func (b *Backend) doSubresource(ctx context.Context, method, bucket, name string
 	if err != nil {
 		return nil, contracts.InternalError("unable to build the upstream request")
 	}
-	// The signer canonicalizes the query to "policy=" on the wire; S3 accepts
+	// The signer canonicalizes the query to "lifecycle=" on the wire; S3 accepts
 	// both forms, so the empty value is kept as-is.
 	req.URL.RawQuery = name
 	if length > 0 {
@@ -112,13 +111,8 @@ func (b *Backend) doSubresource(ctx context.Context, method, bucket, name string
 func mapSubresourceStatus(status int, name, bucket string) *contracts.S3Error {
 	switch status {
 	case http.StatusNotFound:
-		switch name {
-		case "policy":
-			return contracts.NewS3Error("NoSuchBucketPolicy", "the bucket policy does not exist", status)
-		case "lifecycle":
+		if name == forwardedSubresource {
 			return contracts.NewS3Error("NoSuchLifecycleConfiguration", "the bucket lifecycle configuration does not exist", status)
-		case "tagging":
-			return contracts.NewS3Error("NoSuchTagSet", "the bucket has no tag set", status)
 		}
 		return contracts.NoSuchBucket(bucket)
 	case http.StatusForbidden:

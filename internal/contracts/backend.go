@@ -162,9 +162,9 @@ type BucketSubresourceResult struct {
 }
 
 // BucketSubresourceBackend is the optional interface for backends that can
-// pass bucket configuration subresources (policy, lifecycle, ACL, tagging)
-// through to their own control plane. Backends that do not implement it keep
-// returning 501 for those requests.
+// forward bucket configuration subresources through to their own control plane
+// (currently only lifecycle). Backends that do not implement it keep returning
+// 501 for those requests.
 type BucketSubresourceBackend interface {
 	SupportsBucketSubresource(name string) bool
 	GetBucketSubresource(ctx context.Context, bucket, name string) (BucketSubresourceResult, error)
