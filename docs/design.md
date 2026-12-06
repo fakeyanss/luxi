@@ -518,3 +518,15 @@ v0.1 的推荐 "复用 fs 实现" 被**部分采纳**：`internal/backend/nfs` �
 - delimiter 按 S3 规范限定单个字符；多字符返回 `InvalidArgument`，单个多字节字符仍合法。
 - `encoding-type=url` 由 `api` 层独占序列化：后端统一返回原始 key，不再透传该参数给 OSS/COS/TOS/S3 SDK，避免上游已编码导致双重转义。
 - `max-keys=0` 返回空页并可标记 `IsTruncated`，不再被当作默认值 1000；`DeleteObjects` 支持 `Quiet`，安静模式只返回错误项。
+
+### 11.11 协议完整性补全
+
+上一轮实现把主链路铺完了，但有几处不是"没实现"而是"会静默做错"；本节记录修正。
+
+- **aws-chunked 三种模式**：除 `STREAMING-AWS4-HMAC-SHA256-PAYLOAD` 外，补齐 `...-PAYLOAD-TRAILER`（分块签名 + trailer 签名）与 `STREAMING-UNSIGNED-PAYLOAD-TRAILER`。当前 AWS SDK 默认携带 CRC32 等灵活校验和，走的就是后两种；此前它们落进 `default` 分支，未解帧的 body 会被原样写入对象。未知 `STREAMING-*` 现在直接 `InvalidArgument`。
+- **校验和**：新增 `internal/checksum`，统一 crc32 / crc32c / crc64nvme / sha1 / sha256（CRC-64/NVME 以公开校验值 `123456789 → ae8b14860a799888` 锁定）。trailer 校验和与 trailer 签名在 `auth` 层校验；`Content-MD5` 与 `x-amz-checksum-*` 在 `api` 层边读边校验。校验和只用于写入校验，不落库。
+- **子资源拦截**：桶与对象上未实现的子资源（`?acl` / `?tagging` / `?versioning` / `?policy` / `?versions` / `?torrent` 等）在进入后端之前返回 `501`。此前 `PUT /bucket?versioning` 会走 CreateBucket，`DELETE /bucket?tagging` 会删桶。`?location` 按 us-east-1 返回空的 `LocationConstraint`。
+- **UploadPartCopy**：`x-amz-copy-source` 出现在 UploadPart 上时按服务端复制处理（源可位于另一后端），支持 `x-amz-copy-source-range` 与 copy-source 条件；此前会被当成空 body 的普通分片，写出 0 字节并静默损坏对象。
+- **multipart 列举分页**：`ListParts` 支持 `part-number-marker` / `max-parts`，`ListMultipartUploads` 支持 `prefix` / `delimiter` / `key-marker` / `upload-id-marker` / `max-uploads`，两者都返回真实的 `IsTruncated` 与下一页标记，并按 key + uploadId 排序。分页放在协议层，后端仍返回完整列表。
+- **native 的列举信息**：`ListMultipartUploads` 之前返回空 key。暂存标记对象现在保存目标 key（`luxi-mpu-key`，完成时剔除），列举时回读，`Initiated` 取标记对象的修改时间。
+- **WebDAV 能力补齐**：Range、条件头、CopyObject（COPY 方法）与 DeleteMulti 打开；multipart 与 delimiter 列举仍不支持并如实 `501`。

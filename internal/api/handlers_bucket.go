@@ -47,6 +47,12 @@ func (h *Handler) handleBucket(w http.ResponseWriter, r *http.Request, state *re
 	if _, ok := q["delete"]; ok && r.Method == http.MethodPost {
 		return h.deleteObjects(w, r, state, bucket)
 	}
+	if r.Method == http.MethodGet && q.Has("location") {
+		return h.getBucketLocation(w, state)
+	}
+	if serr := rejectUnsupportedBucketSubresource(r.Method, q); serr != nil {
+		return serr
+	}
 
 	switch r.Method {
 	case http.MethodGet:
@@ -90,6 +96,49 @@ func (h *Handler) handleBucket(w http.ResponseWriter, r *http.Request, state *re
 	default:
 		return contracts.NotImplemented("method is not supported on a bucket")
 	}
+}
+
+// bucketSubresources lists the bucket query keys that select a bucket feature.
+// Anything in this set that luxi does not implement must be rejected: without
+// this guard, PUT /bucket?versioning would create the bucket and
+// DELETE /bucket?tagging would delete it.
+var bucketSubresources = map[string][]string{
+	http.MethodGet: {
+		"acl", "policy", "policyStatus", "cors", "website", "lifecycle", "logging",
+		"notification", "encryption", "object-lock", "requestPayment", "replication",
+		"accelerate", "versioning", "tagging", "ownershipControls",
+		"publicAccessBlock", "intelligent-tiering", "analytics", "metrics",
+		"inventory", "versions",
+	},
+	http.MethodPut: {
+		"acl", "policy", "cors", "website", "lifecycle", "logging", "notification",
+		"encryption", "object-lock", "requestPayment", "replication", "accelerate",
+		"versioning", "tagging", "ownershipControls", "publicAccessBlock",
+		"intelligent-tiering", "analytics", "metrics", "inventory",
+	},
+	http.MethodDelete: {
+		"policy", "cors", "website", "lifecycle", "encryption", "replication",
+		"tagging", "ownershipControls", "publicAccessBlock", "intelligent-tiering",
+		"analytics", "metrics", "inventory",
+	},
+}
+
+func rejectUnsupportedBucketSubresource(method string, q url.Values) *contracts.S3Error {
+	for _, name := range bucketSubresources[method] {
+		if q.Has(name) {
+			return contracts.NotImplemented("the bucket subresource " + name + " is not supported by luxi")
+		}
+	}
+	return nil
+}
+
+// getBucketLocation answers like a region whose location constraint is empty,
+// which is how S3 represents us-east-1. luxi verifies SigV4 with us-east-1, so
+// this is the truthful answer.
+func (h *Handler) getBucketLocation(w http.ResponseWriter, state *requestState) *contracts.S3Error {
+	state.backend = "routing"
+	writeXML(w, http.StatusOK, locationConstraintXML{Xmlns: s3Namespace})
+	return nil
 }
 
 func usesListObjectsV2(q url.Values) bool {

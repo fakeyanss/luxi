@@ -25,8 +25,9 @@ Core boundary: **luxi holds no metadata. With luxi stopped, backend data stays i
 - Bucket operations: CreateBucket, HeadBucket, DeleteBucket, ListBuckets
 - Object operations: PutObject, GetObject, HeadObject, DeleteObject, DeleteObjects (quiet mode), CopyObject
 - Listing: ListObjects V1 (marker paging), ListObjects V2 (continuation-token paging), single-character delimiter / common prefixes, `encoding-type=url`, `max-keys=0`
-- Transfer: single-range GET, conditional headers (`If-Match` / `If-None-Match`), streaming `aws-chunked` uploads
-- Multipart: CreateMultipartUpload, UploadPart, CompleteMultipartUpload, AbortMultipartUpload, ListParts, ListMultipartUploads
+- Transfer: single-range GET, conditional headers (`If-Match` / `If-None-Match`), streaming `aws-chunked` uploads in all three payload modes, including trailer signatures and trailing checksums (CRC32 / CRC32C / CRC64NVME / SHA1 / SHA256)
+- Integrity: `Content-MD5` and `x-amz-checksum-*` are verified while the body streams; a mismatch returns `BadDigest` before any object is committed
+- Multipart: CreateMultipartUpload, UploadPart, UploadPartCopy, CompleteMultipartUpload, AbortMultipartUpload, ListParts (`part-number-marker` / `max-parts`), ListMultipartUploads (`prefix` / `delimiter` / `key-marker` / `upload-id-marker` / `max-uploads`)
 - Presigned URL: query SigV4 verification with expiry and parameter-tamper detection
 
 **Authentication and security**
@@ -41,7 +42,7 @@ Core boundary: **luxi holds no metadata. With luxi stopped, backend data stays i
 - Static mounts take precedence, with a single-backend dynamic zone as fallback; read-only mounts return `403 AccessDenied`
 - local: native directory layout, metadata mirrored under `.luxi_meta` in the bucket root
 - NFS: reuses the filesystem layout, adds mount verification and bounded retry on transient errors (ESTALE / EIO / timeouts)
-- WebDAV: MKCOL / PROPFIND / GET / HEAD / PUT / DELETE; unsupported capabilities return `501` via the capability bits
+- WebDAV: MKCOL / PROPFIND / GET / HEAD / PUT / DELETE / COPY; Range, conditional headers and CopyObject are forwarded to the upstream server, and unsupported capabilities return `501` via the capability bits
 - Named native object-store providers (official Go SDKs, native protocols):
   - Alibaba Cloud OSS (`OSS4-HMAC-SHA256` / `x-oss-*`), Tencent COS (`q-sign-algorithm`), Volcengine TOS (`TOS4-HMAC-SHA256` / `x-tos-*`), Baidu BOS (`bce-auth-v1` / `x-bce-*`)
   - Google Cloud Storage (JSON API), Azure Blob (Shared Key / `x-ms-*`)
@@ -206,4 +207,7 @@ CI is configured in `.github/workflows/ci.yml`: pushes to `main` and pull reques
 - The dynamic zone belongs to one backend; static mounts take precedence, and creating a same-named bucket returns `BucketAlreadyExists`.
 - `.luxi_meta` is a deletable metadata mirror; after deletion data remains readable and ETags are recomputed from size on demand.
 - The generic S3 backend must be configured under `backends.s3` with endpoint / region / access_key / secret_key; client credentials are never forwarded upstream. For non-`io.Seeker` inputs, PutObject / UploadPart report size 0 while Head / Get / List report accurate sizes.
-- The WebDAV backend does not support Range, conditional headers, CopyObject, multipart or delimiter listing; the capability bits report `501` accordingly.
+- The WebDAV backend supports Range, conditional headers, CopyObject (COPY method) and DeleteObjects; multipart and delimiter listing are not supported and report `501` through the capability bits. `x-amz-metadata-directive: REPLACE` cannot be expressed over WebDAV and returns `501`.
+- Bucket and object subresources that luxi does not implement (`?acl`, `?tagging`, `?versioning`, `?policy`, `?versions`, ...) are rejected with `501` before reaching a backend instead of being treated as a plain read or write. `?location` answers with an empty `LocationConstraint`, matching us-east-1.
+- POST Object form uploads (browser forms, presigned POST policies) are not implemented and return `501`.
+- Checksums are verified on write but not persisted, so later Get / Head responses do not carry `x-amz-checksum-*`.

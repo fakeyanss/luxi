@@ -42,6 +42,51 @@ func parseConditions(r *http.Request) (conditions, *contracts.S3Error) {
 	return c, nil
 }
 
+func parseCopySourceConditions(header http.Header) (conditions, *contracts.S3Error) {
+	var c conditions
+	c.ifMatch = header.Get("x-amz-copy-source-if-match")
+	c.ifNoneMatch = header.Get("x-amz-copy-source-if-none-match")
+	for _, item := range []struct {
+		name string
+		dst  **time.Time
+	}{
+		{"x-amz-copy-source-if-modified-since", &c.ifModifiedSince},
+		{"x-amz-copy-source-if-unmodified-since", &c.ifUnmodifiedSince},
+	} {
+		raw := header.Get(item.name)
+		if raw == "" {
+			continue
+		}
+		t, err := http.ParseTime(raw)
+		if err != nil {
+			return c, contracts.InvalidArgument(item.name + " is not a valid HTTP date")
+		}
+		*item.dst = &t
+	}
+	return c, nil
+}
+
+// applyCopyConditions applies copy-source conditions with copy semantics: a
+// matching If-None-Match is a precondition failure, not a 304.
+func applyCopyConditions(info contracts.ObjectInfo, c conditions) *contracts.S3Error {
+	matched := func(value string) bool {
+		return value == "*" || strings.Trim(value, `"`) == strings.Trim(info.ETag, `"`)
+	}
+	if c.ifMatch != "" && !matched(c.ifMatch) {
+		return contracts.PreconditionFailed("x-amz-copy-source-if-match condition failed")
+	}
+	if c.ifNoneMatch != "" && matched(c.ifNoneMatch) {
+		return contracts.PreconditionFailed("x-amz-copy-source-if-none-match condition failed")
+	}
+	if c.ifModifiedSince != nil && !info.ModTime.Truncate(time.Second).After(c.ifModifiedSince.Truncate(time.Second)) {
+		return contracts.PreconditionFailed("x-amz-copy-source-if-modified-since condition failed")
+	}
+	if c.ifUnmodifiedSince != nil && info.ModTime.Truncate(time.Second).After(c.ifUnmodifiedSince.Truncate(time.Second)) {
+		return contracts.PreconditionFailed("x-amz-copy-source-if-unmodified-since condition failed")
+	}
+	return nil
+}
+
 func applyConditions(info contracts.ObjectInfo, c conditions, cap contracts.Capability) *contracts.S3Error {
 	matched := func(value string) bool {
 		return value == "*" || strings.Trim(value, `"`) == strings.Trim(info.ETag, `"`)
