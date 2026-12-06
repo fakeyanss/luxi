@@ -24,9 +24,10 @@ import (
 // driver maps the MinIO SDK onto the primitive operations consumed by native.Adapt.
 type driver struct {
 	client *sdk.Client
-	// raw reaches the same endpoint without the SDK so a bucket document can be
-	// forwarded byte-for-byte; MinIO accepts standard SigV4.
-	raw *s3raw.Forwarder
+	// Forwarder reaches the same endpoint without the SDK so a bucket document
+	// can be forwarded byte-for-byte; MinIO accepts standard SigV4. Embedding it
+	// also gives the driver the bucket-subresource methods.
+	*s3raw.Forwarder
 }
 
 // New builds a MinIO client with the backend's own static V4 credentials.
@@ -75,7 +76,7 @@ func New(o config.ProviderSpec) (contracts.StorageBackend, error) {
 		SecretKey: o.SecretKey,
 		HTTP:      o.HTTPClient,
 	}
-	return native.Adapt(&driver{client: client, raw: raw}), nil
+	return native.Adapt(&driver{client: client, Forwarder: raw}), nil
 }
 
 func (d *driver) Name() string { return "minio" }
