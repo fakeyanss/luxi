@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/fakeyanss/luxi/internal/backend/sigv4http"
 )
 
 func newLifecycleBackend(t *testing.T, handler http.HandlerFunc) (*Backend, *httptest.Server) {
@@ -14,11 +16,13 @@ func newLifecycleBackend(t *testing.T, handler http.HandlerFunc) (*Backend, *htt
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return &Backend{
-		endpoint:   srv.URL,
-		region:     "us-east-1",
-		accessKey:  "ak",
-		secretKey:  "sk",
-		httpClient: srv.Client(),
+		Forwarder: &sigv4http.Forwarder{
+			Endpoint:  srv.URL,
+			Region:    "us-east-1",
+			AccessKey: "ak",
+			SecretKey: "sk",
+			HTTP:      srv.Client(),
+		},
 	}, srv
 }
 
